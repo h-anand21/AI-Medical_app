@@ -230,8 +230,40 @@ function App() {
 
       <header className="header">
 
-        <div className="logo">
-          🩺
+        <div className="logo" aria-label="AI Medical logo">
+          <svg
+            className="logo-mark"
+            viewBox="0 0 64 64"
+            role="img"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient
+                id="logoGradient"
+                x1="8"
+                y1="8"
+                x2="56"
+                y2="56"
+                gradientUnits="userSpaceOnUse"
+              >
+                <stop stopColor="#dffaff" />
+                <stop offset="1" stopColor="#67e8f9" />
+              </linearGradient>
+            </defs>
+            <circle className="logo-orbit" cx="32" cy="32" r="24" />
+            <path
+              className="logo-heart"
+              d="M32 47.5S15.5 37.6 15.5 25.4A8.4 8.4 0 0 1 32 22.2a8.4 8.4 0 0 1 16.5 3.2C48.5 37.6 32 47.5 32 47.5Z"
+            />
+            <path
+              className="logo-pulse"
+              d="M16 31.5h7.2l3.1-6.2 5.2 13.4 3.5-7.2H48"
+            />
+            <path
+              className="logo-cross"
+              d="M32 14v8M28 18h8"
+            />
+          </svg>
         </div>
 
         <div>
