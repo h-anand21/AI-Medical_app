@@ -10,6 +10,7 @@ from app.prompts.medical_prompts import (
 )
 from app.schemas.analysis import (
     AnalysisResultResponse,
+    DocumentMetadata,
     RawVLMExtraction,
     RereadPrescriptionPass,
     ValidatedDiagramItem,
@@ -91,6 +92,7 @@ async def run_document_analysis(
     summaries: list[str] = []
     warnings: list[str] = list(primary_quality.warnings)
     detected_type = "unknown"
+    merged_meta = DocumentMetadata()
 
     for page in processed_pages:
         prompt = BASE_EXTRACTION_PROMPT.format(
@@ -105,6 +107,20 @@ async def run_document_analysis(
             schema=RawVLMExtraction,
         )
 
+        # Merge visible letterhead/patient/advised-test metadata cleanly across pages
+        page_meta = raw_page.metadata
+        merged_meta.doctor_name = merged_meta.doctor_name or page_meta.doctor_name
+        merged_meta.clinic_name = merged_meta.clinic_name or page_meta.clinic_name
+        merged_meta.patient_name = merged_meta.patient_name or page_meta.patient_name
+        merged_meta.patient_age_sex = merged_meta.patient_age_sex or page_meta.patient_age_sex
+        merged_meta.document_date = merged_meta.document_date or page_meta.document_date
+        for comp in page_meta.chief_complaints:
+            if comp and comp.strip() and comp.strip() not in merged_meta.chief_complaints:
+                merged_meta.chief_complaints.append(comp.strip())
+        for adv in page_meta.advised_tests:
+            if adv and adv.strip() and adv.strip() not in merged_meta.advised_tests:
+                merged_meta.advised_tests.append(adv.strip())
+
         if detected_type == "unknown" and raw_page.document_type != "unknown":
             detected_type = raw_page.document_type
         elif detected_type != "unknown" and raw_page.document_type not in ("unknown", detected_type):
@@ -114,8 +130,20 @@ async def run_document_analysis(
             summaries.append(enforce_safe_output_text(raw_page.summary))
         warnings.extend(raw_page.warnings)
 
-        # Deterministic validation for lab/report tests
+        # Deterministic validation for lab/report tests (moving advised-only orders cleanly to metadata)
         for raw_test in raw_page.tests:
+            src_low = (raw_test.source_text or "").lower()
+            if (
+                raw_test.value is None
+                and raw_test.unit is None
+                and raw_test.reference_range is None
+                and raw_test.name
+                and ("adv" in src_low or raw_test.name.strip().upper() in {"CBC", "LFT", "KFT", "USG", "X-RAY", "ECG", "MRI", "CT"})
+            ):
+                clean_adv = raw_test.name.strip()
+                if clean_adv not in merged_meta.advised_tests:
+                    merged_meta.advised_tests.append(clean_adv)
+                continue
             raw_test.page_number = page.page_number
             reliability = compute_field_reliability(
                 quality=page.quality,
@@ -195,6 +223,7 @@ async def run_document_analysis(
         requested_document_type=requested_document_type,
         language=target_language,
         page_count=len(processed_pages),
+        metadata=merged_meta,
         quality_summary=primary_quality,
         pages=page_metas,
         tests=all_tests,

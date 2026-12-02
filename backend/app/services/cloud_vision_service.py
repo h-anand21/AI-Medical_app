@@ -10,6 +10,7 @@ import httpx
 
 from app.schemas.analysis import (
     AnalysisResultResponse,
+    DocumentMetadata,
     RawExtractedMedicine,
     RawExtractedTable,
     RawExtractedTest,
@@ -180,6 +181,7 @@ def parse_cloud_vision_to_extraction(
     tests: list[RawExtractedTest] = []
     medicines: list[RawExtractedMedicine] = []
     table_rows: list[list[str]] = []
+    meta = DocumentMetadata()
 
     for raw_line, bbox in rows:
         # Strip non-ASCII OCR artifacts and fix punctuation spacing
@@ -189,6 +191,21 @@ def parse_cloud_vision_to_extraction(
             continue
         table_rows.append([line_text])
         lowered = line_text.lower()
+
+        if not meta.clinic_name and re.search(r"\b(?:clinic|hospital|medical\s*cent(?:er|re))\b", lowered):
+            meta.clinic_name = line_text[:80]
+        if not meta.doctor_name:
+            doc_m = re.search(r"\b(Dr\.?\s+[A-Za-z\.]+(?:\s+[A-Za-z\.]+){0,3})", line_text)
+            if doc_m:
+                meta.doctor_name = doc_m.group(1).strip(" ,.")
+        if not meta.patient_name:
+            pat_m = re.search(r"\b(?:Patient\s*)?Name\s*[:\-]\s*([A-Za-z\s\.]{2,40}?)(?:\s+(?:Age|Sex|Date)|$)", line_text, re.IGNORECASE)
+            if pat_m:
+                meta.patient_name = pat_m.group(1).strip(" .:")
+        if not meta.document_date:
+            dt_m = re.search(r"\bDate\s*[:\-]\s*([0-9A-Za-z/\-\.]{4,18})", line_text, re.IGNORECASE)
+            if dt_m:
+                meta.document_date = dt_m.group(1).strip()
 
         if re.match(r"^rx\s*:?$", line_text, re.IGNORECASE):
             continue
@@ -331,6 +348,7 @@ def parse_cloud_vision_to_extraction(
     return RawVLMExtraction(
         document_type=doc_type,
         language_detected="English",
+        metadata=meta,
         tests=tests,
         medicines=medicines,
         diagrams=[],

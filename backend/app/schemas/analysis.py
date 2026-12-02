@@ -92,11 +92,24 @@ class RawExtractedTable(BaseModel):
     page_number: int = 1
 
 
+class DocumentMetadata(BaseModel):
+    """Visible document header metadata extracted without guessing missing fields."""
+
+    doctor_name: str | None = None
+    clinic_name: str | None = None
+    patient_name: str | None = None
+    patient_age_sex: str | None = None
+    document_date: str | None = None
+    chief_complaints: list[str] = Field(default_factory=list)
+    advised_tests: list[str] = Field(default_factory=list)
+
+
 class RawVLMExtraction(BaseModel):
     """Strict structured JSON schema requested from the Vision AI provider."""
 
     document_type: DocumentCategory = "unknown"
     language_detected: str = "English"
+    metadata: DocumentMetadata = Field(default_factory=DocumentMetadata)
     tests: list[RawExtractedTest] = Field(default_factory=list)
     medicines: list[RawExtractedMedicine] = Field(default_factory=list)
     diagrams: list[RawExtractedDiagram] = Field(default_factory=list)
@@ -182,6 +195,7 @@ class AnalysisResultResponse(BaseModel):
     requested_document_type: str
     language: str
     page_count: int
+    metadata: DocumentMetadata = Field(default_factory=DocumentMetadata)
     quality_summary: QualityMetrics
     pages: list[PagePreviewMeta] = Field(default_factory=list)
     tests: list[ValidatedTestItem] = Field(default_factory=list)

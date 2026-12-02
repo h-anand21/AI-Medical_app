@@ -30,6 +30,7 @@ def _build_sanitized_context(analysis: AnalysisResultResponse) -> dict:
     return {
         "document_type": analysis.document_type,
         "page_count": analysis.page_count,
+        "metadata": analysis.metadata.model_dump() if analysis.metadata else {},
         "summary": sanitize_untrusted_document_text(analysis.summary),
         "tests": [
             {

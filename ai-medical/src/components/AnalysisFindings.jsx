@@ -1,7 +1,10 @@
 import { useState } from "react";
 import {
   AlertTriangle,
+  Calendar,
   CheckCircle2,
+  ClipboardList,
+  Clock,
   Download,
   FlaskConical,
   Image as ImageIcon,
@@ -12,23 +15,71 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
+  Stethoscope,
+  User,
 } from "lucide-react";
 import { askDocumentChat } from "../services/api";
 
 const RELIABILITY_STYLES = {
-  reliable: { cls: "is-good", label: "Readable / Matched" },
-  needs_verification: { cls: "is-warn", label: "Needs Verification" },
-  unclear: { cls: "is-flag", label: "Unclear / Flagged" },
+  reliable: { cls: "is-good", label: "Confirmed Reading" },
+  needs_verification: { cls: "is-warn", label: "Confirm With Doctor" },
+  unclear: { cls: "is-flag", label: "Unclear — Ask Doctor" },
 };
 
 const RANGE_LABELS = {
-  within_report_range: { cls: "is-good", text: "Within Report Range" },
-  below_report_range: { cls: "is-flag", text: "Below Report Range" },
-  above_report_range: { cls: "is-flag", text: "Above Report Range" },
-  range_not_provided: { cls: "is-warn", text: "No Reference Range Printed" },
-  invalid_range: { cls: "is-warn", text: "Invalid Range" },
-  unknown: { cls: "is-warn", text: "Check Unit / Value" },
+  within_report_range: { cls: "is-good", text: "Normal (Within Range)" },
+  below_report_range: { cls: "is-flag", text: "Low (Below Range)" },
+  above_report_range: { cls: "is-flag", text: "High (Above Range)" },
+  range_not_provided: { cls: "is-neutral", text: "Recorded Value" },
+  invalid_range: { cls: "is-warn", text: "Check Printed Range" },
+  unknown: { cls: "is-warn", text: "Needs Verification" },
 };
+
+function getMedicineFormLabel(name = "") {
+  const lower = name.trim().toLowerCase();
+  if (/^inj\.?\b/.test(lower)) return "Injection";
+  if (/^tab\.?\b/.test(lower)) return "Tablet";
+  if (/^cap\.?\b/.test(lower)) return "Capsule";
+  if (/^(syp|syrup)\b/.test(lower)) return "Syrup / Liquid";
+  if (/^drops?\b/.test(lower)) return "Drops";
+  if (/^(gel|cream|oint)\b/.test(lower)) return "Topical";
+  return "Medicine";
+}
+
+function formatTimingFriendly(frequency, instructions) {
+  const freq = (frequency || "").trim();
+  const instr = (instructions || "").trim();
+  const combined = `${freq} ${instr}`.toLowerCase();
+
+  if (!freq && !instr) return "Ask doctor or pharmacist";
+  if (/\bstat\b/.test(combined)) {
+    const route = /\bi\/?m\b/.test(combined)
+      ? " (via muscle injection)"
+      : /\bi\/?v\b/.test(combined)
+        ? " (via IV injection)"
+        : "";
+    return `Right away — Single dose${route}${freq ? ` (${freq})` : ""}`;
+  }
+  if (/\bbbf\b|\bbefore\s*breakfast\b/.test(combined)) {
+    return `Before breakfast${freq ? ` (${freq})` : ""}`;
+  }
+  if (/\bb\/?f\b|\bac\b|\bbefore\s*food\b/.test(combined)) {
+    return `Before meals${freq ? ` (${freq})` : ""}`;
+  }
+  if (/\ba\/?f\b|\bpc\b|\bafter\s*food\b/.test(combined)) {
+    return `After meals${freq ? ` (${freq})` : ""}`;
+  }
+  if (/^(od|1-0-0|once daily)$/i.test(freq)) return `Once a day (${freq})`;
+  if (/^(bd|bid|1-0-1|2-2|twice daily)$/i.test(freq)) {
+    return `Twice a day — Morning & Night (${freq})`;
+  }
+  if (/^(tds|tid|1-1-1|thrice daily)$/i.test(freq)) {
+    return `3 times a day (${freq})`;
+  }
+  if (/^(hs|0-0-1)$/i.test(freq)) return `At bedtime (${freq})`;
+  if (/\bsos\b/i.test(freq)) return `Only when needed (${freq})`;
+  return freq || instr;
+}
 
 /**
  * Displays honest, actionable feedback when FastAPI returns an error or
@@ -110,11 +161,20 @@ export function StructuredFindingsView({
 
   const summaryText =
     translatedResult?.translated_summary || analysis.summary || "No summary returned.";
+  const meta = analysis.metadata || {};
   const tests = analysis.tests || [];
   const medicines = analysis.medicines || [];
   const diagrams = analysis.diagrams || [];
+  const advisedTests = meta.advised_tests || [];
+  const complaints = meta.chief_complaints || [];
   const qualityWarnings = analysis.quality_summary?.warnings || [];
   const allWarnings = [...new Set([...(analysis.warnings || []), ...qualityWarnings])];
+
+  const doctorDisplay =
+    [meta.doctor_name, meta.clinic_name].filter(Boolean).join(" • ") || null;
+  const patientDisplay = meta.patient_name
+    ? `${meta.patient_name}${meta.patient_age_sex ? ` (${meta.patient_age_sex})` : ""}`
+    : meta.patient_age_sex || null;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -195,17 +255,53 @@ export function StructuredFindingsView({
         </div>
       )}
 
-      {/* Summary & Warnings */}
-      <div className="finding-row-card" style={{ cursor: "default" }}>
-        <div className="finding-row-head">
-          <strong style={{ fontSize: 14 }}>Patient-Friendly Summary</strong>
+      {/* Senior-Friendly Visit Overview Banner */}
+      <div className="visit-overview-card">
+        <div className="finding-row-head" style={{ marginBottom: 10 }}>
+          <strong style={{ fontSize: 16 }}>Prescription &amp; Visit Overview</strong>
           <span className="mint-pill">
-            {analysis.provider} • {analysis.document_type}
+            {analysis.provider} • {analysis.document_type.replace("_", " ")}
           </span>
         </div>
-        <p className="finding-row-meta" style={{ fontSize: 13.5, color: "var(--text-primary)" }}>
-          {summaryText}
-        </p>
+
+        {(patientDisplay || doctorDisplay || meta.document_date || complaints.length > 0) && (
+          <div className="visit-meta-grid">
+            {patientDisplay && (
+              <div className="visit-meta-tile">
+                <span className="visit-meta-label">
+                  <User size={13} /> Patient Name
+                </span>
+                <strong>{patientDisplay}</strong>
+              </div>
+            )}
+            {doctorDisplay && (
+              <div className="visit-meta-tile">
+                <span className="visit-meta-label">
+                  <Stethoscope size={13} /> Doctor &amp; Clinic
+                </span>
+                <strong>{doctorDisplay}</strong>
+              </div>
+            )}
+            {meta.document_date && (
+              <div className="visit-meta-tile">
+                <span className="visit-meta-label">
+                  <Calendar size={13} /> Visit Date
+                </span>
+                <strong>{meta.document_date}</strong>
+              </div>
+            )}
+            {complaints.length > 0 && (
+              <div className="visit-meta-tile">
+                <span className="visit-meta-label">
+                  <ClipboardList size={13} /> Health Reason / Symptoms
+                </span>
+                <strong>{complaints.join(", ")}</strong>
+              </div>
+            )}
+          </div>
+        )}
+
+        <p className="summary-easy-text">{summaryText}</p>
       </div>
 
       {allWarnings.length > 0 && (
@@ -215,137 +311,197 @@ export function StructuredFindingsView({
         </div>
       )}
 
-      {/* Lab Tests */}
+      {/* Tests Recommended by Doctor (Advised Orders) */}
+      {advisedTests.length > 0 && (
+        <div className="advised-tests-card">
+          <div className="field-label" style={{ marginBottom: 8 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <ClipboardList size={15} color="var(--emerald)" />
+              <strong>Tests Recommended to Get Done ({advisedTests.length})</strong>
+            </span>
+          </div>
+          <div className="tag-cloud">
+            {advisedTests.map((tName) => (
+              <span key={tName} className="skill-tag-emerald">
+                <CheckCircle2 size={13} />
+                <span>{tName}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Measured Vitals & Lab Tests Grid */}
       {tests.length > 0 && (
         <div className="structured-findings-stack">
           <div className="field-label" style={{ marginBottom: 0 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <FlaskConical size={15} color="var(--emerald)" />
-              <strong>Extracted Lab Values ({tests.length})</strong>
+              <FlaskConical size={16} color="var(--emerald)" />
+              <strong>Measured Vitals &amp; Test Values ({tests.length})</strong>
             </span>
           </div>
 
-          {(compact ? tests.slice(0, 3) : tests).map((item, idx) => {
-            const key = `test-${idx}`;
-            const rel = RELIABILITY_STYLES[item.reliability] || RELIABILITY_STYLES.needs_verification;
-            const rangeMeta = RANGE_LABELS[item.range_status] || RANGE_LABELS.unknown;
-            const explanationText =
-              translatedResult?.test_explanations?.[idx] || item.explanation;
+          <div className="vitals-readout-grid">
+            {(compact ? tests.slice(0, 4) : tests).map((item, idx) => {
+              const key = `test-${idx}`;
+              const rangeMeta = RANGE_LABELS[item.range_status] || RANGE_LABELS.unknown;
+              const valueStr =
+                item.value !== null && item.value !== undefined
+                  ? `${item.value} ${item.unit || ""}`.trim()
+                  : "Unclear — Ask doctor";
 
-            return (
-              <div
-                key={key}
-                className={`finding-row-card ${activeBoxKey === key ? "is-highlighted" : ""}`}
-                onMouseEnter={() => onSelectBox?.(key)}
-                onClick={() => onSelectBox?.(key)}
-              >
-                <div className="finding-row-head">
-                  <strong>
-                    {item.name}:{" "}
-                    {item.value !== null && item.value !== undefined
-                      ? `${item.value} ${item.unit || ""}`.trim()
-                      : "Unreadable (verify)"}
-                  </strong>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              return (
+                <div
+                  key={key}
+                  className={`vital-easy-tile finding-row-card ${
+                    activeBoxKey === key ? "is-highlighted" : ""
+                  }`}
+                  onMouseEnter={() => onSelectBox?.(key)}
+                  onClick={() => onSelectBox?.(key)}
+                >
+                  <div className="vital-easy-name">{item.name}</div>
+                  <div className="vital-easy-value">{valueStr}</div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
                     <span className={`badge-reliability ${rangeMeta.cls}`}>
                       {rangeMeta.text}
                     </span>
-                    <span className={`badge-reliability ${rel.cls}`}>{rel.label}</span>
+                    {item.reference_range?.raw_text && (
+                      <span className="mint-pill">
+                        Ref: {item.reference_range.raw_text}
+                      </span>
+                    )}
                   </div>
                 </div>
-                {item.reference_range?.raw_text && (
-                  <p className="finding-row-meta">
-                    Report Reference: {item.reference_range.raw_text}
-                  </p>
-                )}
-                {explanationText && <p className="finding-row-meta">{explanationText}</p>}
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {/* Medicines */}
+      {/* Senior-Friendly Medicine Schedule Cards */}
       {medicines.length > 0 && (
         <div className="structured-findings-stack">
           <div className="field-label" style={{ marginBottom: 0 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Pill size={15} color="var(--terracotta)" />
-              <strong>Extracted Prescription Items ({medicines.length})</strong>
+              <Pill size={16} color="var(--terracotta)" />
+              <strong>Your Medicines Schedule ({medicines.length})</strong>
             </span>
           </div>
 
           {(compact ? medicines.slice(0, 3) : medicines).map((med, idx) => {
             const key = `med-${idx}`;
-            const rel = RELIABILITY_STYLES[med.reliability] || RELIABILITY_STYLES.needs_verification;
-            const medExplanation =
-              translatedResult?.medicine_explanations?.[idx] || med.explanation;
+            const formLabel = getMedicineFormLabel(med.name || "");
+            const timingFriendly = formatTimingFriendly(med.frequency, med.instructions);
+            const medTranslation =
+              translatedResult?.medicine_explanations?.[idx] || null;
 
             return (
               <div
                 key={key}
-                className={`finding-row-card ${activeBoxKey === key ? "is-highlighted" : ""}`}
+                className={`med-senior-card finding-row-card ${
+                  activeBoxKey === key ? "is-highlighted" : ""
+                }`}
                 onMouseEnter={() => onSelectBox?.(key)}
                 onClick={() => onSelectBox?.(key)}
               >
-                <div className="finding-row-head">
-                  <strong>
-                    {med.name || "Unconfirmed Medicine Name (Verify)"}
-                  </strong>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {med.lexicon_match && (
-                      <span className="badge-reliability is-good">
-                        Lexicon Matched
-                      </span>
+                <div className="med-senior-top">
+                  <div className="med-number-badge">{idx + 1}</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="med-title-row">
+                      <strong className="med-large-name">
+                        {med.name || "Medicine Name Unclear — Verify Paper"}
+                      </strong>
+                      <span className="mint-pill">{formLabel}</span>
+                    </div>
+                    {med.generic_composition && (
+                      <div className="med-purpose-line">
+                        Used for / Contains: <strong>{med.generic_composition}</strong>
+                        {med.category ? ` (${med.category})` : ""}
+                      </div>
                     )}
-                    <span className={`badge-reliability ${rel.cls}`}>
-                      {med.agreement === "matched"
-                        ? "2-Pass Agreement"
-                        : med.agreement === "mismatch"
-                          ? "2-Pass Mismatch (Verify)"
-                          : rel.label}
+                  </div>
+                  <span
+                    className={`badge-reliability ${
+                      med.agreement === "mismatch"
+                        ? "is-flag"
+                        : med.agreement === "matched"
+                          ? "is-good"
+                          : "is-warn"
+                    }`}
+                  >
+                    {med.agreement === "mismatch"
+                      ? "Check Spelling"
+                      : med.agreement === "matched"
+                        ? "Matched"
+                        : "Verify"}
+                  </span>
+                </div>
+
+                {/* Clear 3-Column Visual Dose Schedule */}
+                <div className="med-schedule-grid">
+                  <div className="med-schedule-cell">
+                    <span className="med-cell-label">How Much (Dose)</span>
+                    <strong className="med-cell-val">
+                      {med.dosage || "Confirm with doctor"}
+                    </strong>
+                  </div>
+                  <div className="med-schedule-cell">
+                    <span className="med-cell-label">
+                      <Clock size={12} /> When to Take
                     </span>
-                    <span className="badge-reliability is-warn">
-                      <ShieldAlert size={11} />
-                      <span>Verify with Pharmacist/Doctor</span>
-                    </span>
+                    <strong className="med-cell-val">{timingFriendly}</strong>
+                  </div>
+                  <div className="med-schedule-cell">
+                    <span className="med-cell-label">How Many Days</span>
+                    <strong className="med-cell-val">
+                      {med.duration || "As advised by doctor"}
+                    </strong>
                   </div>
                 </div>
-                {med.generic_composition && (
-                  <p className="finding-row-meta" style={{ fontWeight: 600 }}>
-                    Composition: {med.generic_composition}
-                    {med.category ? ` • ${med.category}` : ""}
-                  </p>
+
+                {(med.instructions || med.abbreviation_notes?.length > 0 || medTranslation) && (
+                  <div className="med-notes-strip">
+                    {med.instructions && (
+                      <div>
+                        <strong>Special Note:</strong> {med.instructions}
+                      </div>
+                    )}
+                    {medTranslation && (
+                      <div style={{ marginTop: 3 }}>{medTranslation}</div>
+                    )}
+                    {med.abbreviation_notes?.length > 0 && (
+                      <div className="tag-cloud" style={{ marginTop: 6 }}>
+                        {med.abbreviation_notes.map((note) => (
+                          <span key={note} className="mint-pill">
+                            {note}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
-                <p className="finding-row-meta">
-                  Dosage: <strong>{med.dosage || "Not confirmed"}</strong> •{" "}
-                  Frequency: <strong>{med.frequency || "Not confirmed"}</strong> •{" "}
-                  Duration: <strong>{med.duration || "Not confirmed"}</strong>
-                </p>
-                {med.instructions && (
-                  <p className="finding-row-meta">
-                    Instructions: <strong>{med.instructions}</strong>
-                  </p>
-                )}
-                {(med.pass1_reading || med.pass2_reading) && med.agreement === "mismatch" && (
-                  <p className="finding-row-meta">
-                    Pass 1 read: <code>{med.pass1_reading || "—"}</code> • Pass 2 read:{" "}
+
+                {med.agreement === "mismatch" && (med.pass1_reading || med.pass2_reading) && (
+                  <p className="finding-row-meta" style={{ marginTop: 8 }}>
+                    Unclear handwriting — Pass 1 read:{" "}
+                    <code>{med.pass1_reading || "—"}</code> vs Pass 2 read:{" "}
                     <code>{med.pass2_reading || "—"}</code>
                   </p>
                 )}
-                {med.abbreviation_notes?.length > 0 && (
-                  <div className="tag-cloud" style={{ marginTop: 6 }}>
-                    {med.abbreviation_notes.map((note) => (
-                      <span key={note} className="mint-pill">
-                        {note}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {medExplanation && <p className="finding-row-meta">{medExplanation}</p>}
               </div>
             );
           })}
+
+          {compact && medicines.length > 3 && (
+            <div className="selected-lang-chip">
+              <CheckCircle2 size={14} />
+              <span>
+                Showing first 3 of {medicines.length} medicines. Click{" "}
+                <strong>Full Report &amp; Chat</strong> above to view all{" "}
+                {medicines.length}.
+              </span>
+            </div>
+          )}
         </div>
       )}
 
