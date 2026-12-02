@@ -39,7 +39,7 @@ app.add_middleware(
     allow_origin_regex=dev_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["*"] if is_dev else ["Authorization", "Content-Type", "Accept"],
+    allow_headers=["*"] if is_dev else ["Authorization", "Content-Type", "Accept", "X-Gemini-Api-Key"],
     allow_private_network=is_dev,
 )
 

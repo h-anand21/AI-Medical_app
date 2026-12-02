@@ -71,29 +71,24 @@ class GeminiVisionProvider(BaseVisionProvider):
     )
 
     def __init__(self, settings: Settings) -> None:
-        self._api_key = settings.gemini_api_key.strip()
+        self._api_keys = settings.gemini_key_pool
         self.model_name = settings.vision_model
         self.last_used_provider = self.provider_name
         self.last_used_model = self.model_name
         self._timeout = float(settings.vision_timeout_seconds)
 
     def is_configured(self) -> bool:
-        return bool(self._api_key)
+        return bool(self._api_keys)
 
     def candidate_models(self) -> list[str]:
         """Ordered model candidates starting with configured model."""
         ordered = [self.model_name, *self._FALLBACK_MODELS]
         return list(dict.fromkeys(m for m in ordered if m))
 
-    def _get_client(self) -> genai.Client:
-        if not self.is_configured():
-            raise ProviderNotConfiguredError(
-                "GEMINI_API_KEY is not set. Add your Google AI Studio key in backend/.env "
-                "or switch VISION_PROVIDER=ollama to use local Qwen3-VL."
-            )
+    def _build_client(self, api_key: str) -> genai.Client:
         per_attempt_ms = int(min(self._timeout, 25.0) * 1000)
         return genai.Client(
-            api_key=self._api_key,
+            api_key=api_key,
             http_options=types.HttpOptions(timeout=per_attempt_ms),
         )
 
@@ -103,8 +98,13 @@ class GeminiVisionProvider(BaseVisionProvider):
         schema: type[SchemaT],
         image_part: types.Part | None = None,
     ) -> SchemaT:
-        """Invoke Gemini with JSON validation and automatic fallback on 503/504/404."""
-        client = self._get_client()
+        """Invoke Gemini across configured keys & fallback models cleanly without logging keys."""
+        if not self.is_configured():
+            raise ProviderNotConfiguredError(
+                "GEMINI_API_KEY is not set. Add your Google AI Studio key in backend/.env "
+                "or enter a session backup key in Settings."
+            )
+
         schema_json = json.dumps(schema.model_json_schema(), separators=(",", ":"))
         full_prompt = (
             f"{prompt}\n\n"
@@ -114,60 +114,75 @@ class GeminiVisionProvider(BaseVisionProvider):
         contents = [image_part, full_prompt] if image_part is not None else full_prompt
 
         last_exc: Exception | None = None
-        for model_id in self.candidate_models():
+        last_auth_error = False
 
-            def _sync_call(active_model: str = model_id) -> str:
-                response = client.models.generate_content(
-                    model=active_model,
-                    contents=contents,
-                    config=types.GenerateContentConfig(
-                        temperature=0.1,
-                        response_mime_type="application/json",
-                    ),
-                )
-                if not response.text:
-                    raise ProviderExecutionError("Gemini returned an empty response.")
-                return response.text
+        for key_idx, api_key in enumerate(self._api_keys):
+            client = self._build_client(api_key)
+            for model_id in self.candidate_models():
 
-            try:
-                raw_json = await asyncio.wait_for(
-                    asyncio.to_thread(_sync_call),
-                    timeout=self._timeout,
-                )
-                parsed = schema.model_validate_json(raw_json)
-                self.last_used_provider = self.provider_name
-                self.last_used_model = model_id
-                return parsed
-            except genai_errors.APIError as exc:
-                last_exc = exc
-                status_code = getattr(exc, "code", None)
-                logger.warning("Gemini model %s returned APIError (%s)", model_id, status_code)
-                if status_code in (404, 429, 500, 503, 504):
-                    continue
-                if status_code in (401, 403):
+                def _sync_call(active_model: str = model_id, active_client: genai.Client = client) -> str:
+                    response = active_client.models.generate_content(
+                        model=active_model,
+                        contents=contents,
+                        config=types.GenerateContentConfig(
+                            temperature=0.1,
+                            response_mime_type="application/json",
+                        ),
+                    )
+                    if not response.text:
+                        raise ProviderExecutionError("Gemini returned an empty response.")
+                    return response.text
+
+                try:
+                    raw_json = await asyncio.wait_for(
+                        asyncio.to_thread(_sync_call),
+                        timeout=self._timeout,
+                    )
+                    parsed = schema.model_validate_json(raw_json)
+                    self.last_used_provider = self.provider_name
+                    self.last_used_model = model_id
+                    return parsed
+                except genai_errors.APIError as exc:
+                    last_exc = exc
+                    status_code = getattr(exc, "code", None)
+                    logger.warning(
+                        "Gemini key#%d model %s returned APIError (%s)",
+                        key_idx + 1,
+                        model_id,
+                        status_code,
+                    )
+                    if status_code in (401, 403, 429):
+                        last_auth_error = status_code in (401, 403)
+                        # On quota exhaustion or rejected key, rotate immediately to next backup key
+                        if status_code in (401, 403) or key_idx < len(self._api_keys) - 1:
+                            break
+                        continue
+                    if status_code in (404, 500, 503, 504):
+                        continue
                     raise ProviderExecutionError(
-                        "Gemini API key was rejected (HTTP 401/403). Check GEMINI_API_KEY in backend/.env."
+                        f"Gemini request failed (HTTP {status_code})."
                     ) from exc
-                raise ProviderExecutionError(
-                    f"Gemini request failed (HTTP {status_code})."
-                ) from exc
-            except (asyncio.TimeoutError, TimeoutError) as exc:
-                last_exc = exc
-                logger.warning("Gemini model %s timed out; trying fallback.", model_id)
-                continue
-            except ValidationError as exc:
-                last_exc = exc
-                logger.warning("Gemini model %s returned invalid JSON schema.", model_id)
-                continue
-            except Exception as exc:
-                last_exc = exc
-                logger.warning("Gemini request failed on %s: %s", model_id, type(exc).__name__)
-                raise ProviderExecutionError(
-                    f"Gemini Vision request failed: {type(exc).__name__}"
-                ) from exc
+                except (asyncio.TimeoutError, TimeoutError) as exc:
+                    last_exc = exc
+                    logger.warning("Gemini model %s timed out; trying fallback.", model_id)
+                    continue
+                except ValidationError as exc:
+                    last_exc = exc
+                    logger.warning("Gemini model %s returned invalid JSON schema.", model_id)
+                    continue
+                except Exception as exc:
+                    last_exc = exc
+                    logger.warning("Gemini request failed on %s: %s", model_id, type(exc).__name__)
+                    raise ProviderExecutionError(
+                        f"Gemini Vision request failed: {type(exc).__name__}"
+                    ) from exc
 
+        if last_auth_error:
+            raise ProviderExecutionError(
+                "Gemini API key was rejected (HTTP 401/403). Check GEMINI_API_KEY or your backup key in Settings."
+            )
         raise ProviderExecutionError(
-            f"All Gemini models were unavailable or timed out ({type(last_exc).__name__ if last_exc else 'Timeout'})."
+            f"All configured Gemini keys/models were unavailable or quota-limited ({type(last_exc).__name__ if last_exc else 'Timeout'})."
         )
 
     async def analyze_image(

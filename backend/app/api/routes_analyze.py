@@ -1,6 +1,6 @@
 """Multimodal document analysis routes sharing one unified validation/pipeline helper."""
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile, status
 
 from app.core.config import Settings, get_settings
 from app.core.security import AuthenticatedUser, get_current_user, limiter

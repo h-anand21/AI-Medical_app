@@ -20,11 +20,12 @@ class Settings(BaseSettings):
     environment: Literal["development", "staging", "production"] = "development"
 
     frontend_url: str = "http://localhost:5173"
-    cors_extra_origins: str = "http://127.0.0.1:5173"
+    cors_extra_origins: str = "http://127.0.0.1:5173,https://doc-re.netlify.app"
 
     # Provider-independent Vision AI configuration
     vision_provider: Literal["auto", "gemini", "cloud_vision", "ollama"] = "auto"
     gemini_api_key: str = ""
+    gemini_api_keys: str = ""
     cloud_vision_api_key: str = ""
     vision_model: str = "gemini-3.5-flash-lite"
 
@@ -57,6 +58,12 @@ class Settings(BaseSettings):
     def max_file_size_bytes(self) -> int:
         """Maximum allowed upload payload in bytes."""
         return self.max_file_size_mb * 1024 * 1024
+
+    @property
+    def gemini_key_pool(self) -> list[str]:
+        """Ordered deduplicated list of primary + optional backup Gemini API keys."""
+        raw = [self.gemini_api_key, *self.gemini_api_keys.split(",")]
+        return list(dict.fromkeys(k.strip() for k in raw if k.strip()))
 
     @property
     def allowed_origins(self) -> list[str]:
