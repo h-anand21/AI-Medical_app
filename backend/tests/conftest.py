@@ -3,7 +3,7 @@
 import io
 from typing import TypeVar
 
-import fitz
+import pymupdf as fitz
 from PIL import Image, ImageDraw
 from pydantic import BaseModel
 

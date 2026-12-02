@@ -9,7 +9,7 @@ from app.services.vision_adapter import get_vision_provider
 router = APIRouter(tags=["Health"])
 
 
-@router.get("/", summary="Root welcome payload")
+@router.api_route("/", methods=["GET", "HEAD"], summary="Root welcome payload")
 def root(settings: Settings = Depends(get_settings)) -> dict:
     """Confirm the backend server is reachable."""
     return {
@@ -19,7 +19,12 @@ def root(settings: Settings = Depends(get_settings)) -> dict:
     }
 
 
-@router.get("/health", response_model=HealthResponse, summary="Health & AI readiness")
+@router.api_route(
+    "/health",
+    methods=["GET", "HEAD"],
+    response_model=HealthResponse,
+    summary="Health & AI readiness",
+)
 def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse:
     """Return service health and honest provider configuration status."""
     provider = get_vision_provider(settings)

@@ -11,6 +11,8 @@ from tests.conftest import MockVisionProvider, make_synthetic_pdf, make_syntheti
 
 def test_health_endpoint():
     client = TestClient(app)
+    assert client.head("/").status_code == 200
+    assert client.head("/health").status_code == 200
     resp = client.get("/health")
     assert resp.status_code == 200
     body = resp.json()

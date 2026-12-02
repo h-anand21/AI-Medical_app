@@ -4,7 +4,7 @@ import io
 import uuid
 from dataclasses import dataclass
 
-import fitz
+import pymupdf as fitz
 from fastapi import HTTPException, status
 from PIL import Image, UnidentifiedImageError
 
