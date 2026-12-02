@@ -44,8 +44,17 @@ def test_cloud_vision_parser_reconstructs_rows_tests_and_bboxes() -> None:
                                     "words": [
                                         _word("Hemoglobin", 50, 200, 180, 230),
                                         _word("9.8", 300, 202, 350, 230),
-                                        _word("g/dL", 400, 201, 460, 230),
+                                        _word("g", 400, 201, 415, 230),
+                                        _word("/", 416, 201, 425, 230),
+                                        _word("dL", 426, 201, 460, 230),
                                         _word("12.0-16.0", 560, 200, 680, 230),
+                                        _word("WBC", 50, 280, 110, 310),
+                                        _word("Count", 115, 280, 180, 310),
+                                        _word("7200", 300, 280, 360, 310),
+                                        _word("cells", 400, 280, 445, 310),
+                                        _word("/", 446, 280, 455, 310),
+                                        _word("uL", 456, 280, 480, 310),
+                                        _word("4000-11000", 560, 280, 680, 310),
                                         _word("Tab.", 50, 400, 110, 430),
                                         _word("Paracetamol", 120, 401, 260, 430),
                                         _word("500mg", 270, 402, 350, 430),
@@ -63,7 +72,7 @@ def test_cloud_vision_parser_reconstructs_rows_tests_and_bboxes() -> None:
 
     parsed = parse_cloud_vision_to_extraction(sample_response, page_number=1)
     assert parsed.document_type == "mixed"
-    assert len(parsed.tests) == 1
+    assert len(parsed.tests) == 2
     assert parsed.tests[0].name == "Hemoglobin"
     assert parsed.tests[0].value == 9.8
     assert parsed.tests[0].unit == "g/dL"
@@ -71,6 +80,9 @@ def test_cloud_vision_parser_reconstructs_rows_tests_and_bboxes() -> None:
     assert parsed.tests[0].reference_range.lower == 12.0
     assert parsed.tests[0].reference_range.upper == 16.0
     assert parsed.tests[0].bbox == [200, 50, 230, 680]
+    assert parsed.tests[1].name == "WBC Count"
+    assert parsed.tests[1].value == 7200.0
+    assert parsed.tests[1].unit == "cells/uL"
 
     assert len(parsed.medicines) == 1
     assert "Paracetamol" in (parsed.medicines[0].name or "")

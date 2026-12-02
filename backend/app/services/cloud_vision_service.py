@@ -22,13 +22,23 @@ CLOUD_VISION_ENDPOINT = "https://vision.googleapis.com/v1/images:annotate"
 
 # Pattern: Test Name (text) + numeric value + optional unit + optional low - high range
 _TEST_ROW_RE = re.compile(
-    r"^(?P<name>[A-Za-z][A-Za-z0-9\s\-\(\)/%]{1,48}?)"
+    r"^(?P<name>[A-Za-z][A-Za-z\-\(\)/\s\.]{1,42}?)"
     r"[\s:]+(?P<val>[+-]?\d+(?:,\d{3})*(?:\.\d+)?)"
     r"(?:\s+(?P<unit>(?:g/dL|mg/dL|cells/uL|cells/µL|/uL|/µL|U/L|IU/L|mEq/L|mmol/L|ng/mL|pg/mL|%|x10\^\d+/[a-zA-Z]+|fL|pg|sec)))?"
     r"(?:\s*\(?(?:Ref(?:erence)?[:\s]*)?(?P<low>\d+(?:\.\d+)?)\s*[-–to]+\s*(?P<high>\d+(?:\.\d+)?)\)?)?"
     r"\s*$",
     re.IGNORECASE,
 )
+
+
+def _normalize_ocr_row_spacing(text: str) -> str:
+    """Fix Cloud Vision token spacing around slashes, parens, and punctuation."""
+    text = re.sub(r"\s*/\s*", "/", text)
+    text = re.sub(r"\(\s+", "(", text)
+    text = re.sub(r"\s+\)", ")", text)
+    text = re.sub(r"\b(Tab|Cap|Syr|Inj)\s+\.", r"\1.", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+[-–]\s*(\d)", r" - \1", text)
+    return " ".join(text.split())
 
 _MED_HINT_RE = re.compile(
     r"\b(?:Tab\.?|Cap\.?|Syr\.?|Inj\.?|Drop|Drops|Gel|Cream|Rx|mg|mcg|ml|IU|twice daily|once daily|BD|OD|TDS|HS|x\s*\d+\s*days?)\b",
@@ -156,22 +166,21 @@ def parse_cloud_vision_to_extraction(
     medicines: list[RawExtractedMedicine] = []
     table_rows: list[list[str]] = []
 
-    for line_text, bbox in rows:
+    for raw_line, bbox in rows:
+        line_text = _normalize_ocr_row_spacing(raw_line)
         table_rows.append([line_text])
         lowered = line_text.lower()
-        if any(skip in lowered for skip in ("synthetic test sample", "not real patient", "test name", "ref", "diagnostics lab")) and not re.search(r"\d+\s*(?:g/dl|mg/dl|/ul|cells/ul)", lowered):
-            # Keep header out of parsed tests unless it also contains a clear unit + value
-            if "ref" not in lowered or "test name" in lowered or "synthetic" in lowered:
-                continue
+        if any(skip in lowered for skip in ("synthetic test sample", "synthetic rx sample", "not real patient", "educational demo", "test name", "diagnostics lab", "dr. demo")) and not re.search(r"\d+\s*(?:g/dl|mg/dl|/ul|cells/ul|mg\b)", lowered):
+            continue
 
         if _MED_HINT_RE.search(line_text) and not re.search(r"\b(?:g/dL|cells/uL|/uL|U/L|IU/L|mg/dL)\b", line_text, re.IGNORECASE):
             dosage_m = _DOSAGE_RE.search(line_text)
             freq_m = _FREQ_RE.search(line_text)
             dur_m = _DUR_RE.search(line_text)
-            # Strip leading numbering like "1." and take medication prefix before dosage/dash
+            # Strip leading numbering like "1." and take medication prefix before dosage/dash/bracket
             clean_med = re.sub(r"^\d+[\.\)]\s*", "", line_text)
-            med_name = clean_med.split(" - ")[0]
-            if dosage_m:
+            med_name = clean_med.split(" - ")[0].split("[")[0].strip()
+            if dosage_m and dosage_m.group(0) in med_name:
                 med_name = med_name[: med_name.find(dosage_m.group(0))].strip(" -:,.")
             medicines.append(
                 RawExtractedMedicine(
