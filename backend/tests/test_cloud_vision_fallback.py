@@ -191,16 +191,16 @@ def test_handwriting_stem_lexicon_and_abbreviation_enrichment() -> None:
 
     q = QualityMetrics(status="clear", blur_score=200.0, brightness=200.0, width=960, height=1280)
     p1 = RawExtractedMedicine(
-        name="PANTAKIND RAET",
-        dosage=None,
-        frequency="bbf",
-        instructions="2T sf x 3 daily",
+        name="AUGMENTN 625",
+        dosage="1 tab",
+        frequency="BD",
+        instructions="after food",
         readability="partial",
-        source_text="Syp. PANTAKIND RAET - 2T sf",
+        source_text="Tab. AUGMENTN 625 BD after food",
     )
     p2 = RawExtractedMedicine(
-        name="Syp. PANTAKIND RAFT",
-        dosage="10",
+        name="Tab. Augmentin 625",
+        dosage="1 tab",
         readability="clear",
     )
     res = reconcile_medicine_passes(
@@ -211,10 +211,10 @@ def test_handwriting_stem_lexicon_and_abbreviation_enrichment() -> None:
         ),
     )
     assert res.agreement == "matched"
-    assert res.name == "Syp. Pantakind Raft"
+    assert res.name == "Tab. Augmentin 625"
     assert res.lexicon_match is True
-    assert "Sodium Alginate" in (res.generic_composition or "")
-    assert any("BBF:" in note for note in res.abbreviation_notes)
+    assert "Amoxicillin" in (res.generic_composition or "")
+    assert any("BD:" in note for note in res.abbreviation_notes)
 
 
 def test_cloud_vision_skips_doctor_header_degrees_and_non_clinical_rows() -> None:
@@ -263,7 +263,7 @@ def test_diagram_svg_sanitizer_blocks_xss_and_generates_fallback() -> None:
         '<svg viewBox="0 0 420 260" onload="alert(1)">'
         '<script>alert("xss")</script>'
         '<rect x="10" y="10" width="100" height="50" onclick="evil()" fill="#FFF8F2" />'
-        '<text x="20" y="30" fill="#2F2420">Appendix</text>'
+        '<text x="20" y="30" fill="#2F2420">Knee Joint</text>'
         "</svg>"
     )
     cleaned = sanitize_svg_schematic(malicious_svg)
@@ -271,19 +271,19 @@ def test_diagram_svg_sanitizer_blocks_xss_and_generates_fallback() -> None:
     assert "<script" not in cleaned
     assert "onload" not in cleaned
     assert "onclick" not in cleaned
-    assert "Appendix" in cleaned
+    assert "Knee Joint" in cleaned
 
     # When AI omits redrawn_svg, deterministic fallback builder renders crisp vector boxes
     raw_diag = RawExtractedDiagram(
         diagram_type="anatomical_sketch",
-        title="Abdomen Sketch",
-        labels=["Abdomen", "Appendix"],
-        relationships=["Arrow points toward right lower quadrant"],
+        title="Knee Joint Schematic",
+        labels=["Femur", "Meniscus", "Tibia"],
+        relationships=["Meniscus sits between Femur and Tibia"],
     )
     validated = validate_diagram_item(raw_diag)
     assert validated.redrawn_svg is not None
     assert "<svg" in validated.redrawn_svg
-    assert "Appendix" in validated.redrawn_svg
+    assert "Meniscus" in validated.redrawn_svg
 
 
 def test_rxnorm_lookup_returns_reference_for_unseen_drug() -> None:

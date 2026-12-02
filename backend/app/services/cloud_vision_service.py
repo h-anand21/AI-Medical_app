@@ -22,7 +22,7 @@ from app.services.medical_validator import parse_numeric_value
 CLOUD_VISION_ENDPOINT = "https://vision.googleapis.com/v1/images:annotate"
 
 _HEADER_NOISE_RE = re.compile(
-    r"\b(?:mbbs|b\.h\.s|i\.r\.h\.s|f\.med|wbmc|mci|regd\.?\s*no|consultant|specialist|physician|clinic|hospital|township|kolkata|new delhi|timing|morn\.|eve\.|mobile|tel\.|email|synthetic test sample|synthetic rx sample|not real patient|educational demo|test name|diagnostics lab|dr\.\s*demo)\b",
+    r"(?:\b(?:mbbs|md\s*\(|ms\s*\(|bds|bams|bhms|frcs|regd\.?\s*no|registration|consultant|specialist|physician|surgeon|clinic|hospital|medical\s*cent(?:er|re)|dispensary|timing|morn\.|eve\.|opd|mobile|phone|tel\.|email|synthetic test sample|synthetic rx sample|not real patient|educational demo|test name|diagnostics lab|dr\.\s*demo)\b|@)",
     re.IGNORECASE,
 )
 _CLINICAL_TEST_NAME_RE = re.compile(
@@ -60,7 +60,7 @@ _MED_HINT_RE = re.compile(
 _NUMBERED_LINE_RE = re.compile(r"^\d+[\.\)]\s*(.+)$")
 _DOSAGE_RE = re.compile(r"\b(\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|IU|%))\b", re.IGNORECASE)
 _FREQ_RE = re.compile(
-    r"\b(\d+\s*(?:tab(?:let)?s?|cap(?:sule)?s?|tsf|tsp)?\s*(?:once|twice|thrice)\s*daily|\d+\s*x\s*\d+|2-2|1-1-1|1-0-1|once daily|twice daily|thrice daily|OD|BD|TDS|QID|HS|bbf|b/f|af)\b",
+    r"\b(\d+\s*(?:tab(?:let)?s?|cap(?:sule)?s?|tsf|tsp)?\s*(?:once|twice|thrice)\s*daily|\d+\s*x\s*\d+|\d+-\d+(?:-\d+)?|once daily|twice daily|thrice daily|OD|BD|TDS|QID|HS|SOS|bbf|b/f|af|ac|pc)\b",
     re.IGNORECASE,
 )
 _DUR_RE = re.compile(r"\b(?:x|for)?\s*(\d+\s*(?:days?|weeks?|months?))\b", re.IGNORECASE)
