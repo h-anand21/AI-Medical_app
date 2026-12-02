@@ -140,3 +140,14 @@ def test_cors_preflight_allows_local_dev_ports_and_private_network():
     assert resp.status_code == 200
     assert resp.headers.get("access-control-allow-origin") == "http://localhost:5174"
     assert resp.headers.get("access-control-allow-private-network") == "true"
+
+
+def test_allowed_origins_strips_trailing_slashes():
+    s = Settings(
+        frontend_url="https://example-frontend.app/",
+        cors_extra_origins="http://localhost:5173/, https://example-frontend.app",
+    )
+    assert s.allowed_origins == [
+        "https://example-frontend.app",
+        "http://localhost:5173",
+    ]

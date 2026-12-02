@@ -60,9 +60,13 @@ class Settings(BaseSettings):
 
     @property
     def allowed_origins(self) -> list[str]:
-        """Deduplicated CORS origins list."""
+        """Deduplicated CORS origins list normalized without trailing slashes."""
         raw = [self.frontend_url, *self.cors_extra_origins.split(",")]
-        return list(dict.fromkeys(origin.strip() for origin in raw if origin.strip()))
+        return list(
+            dict.fromkeys(
+                origin.strip().rstrip("/") for origin in raw if origin.strip().rstrip("/")
+            )
+        )
 
 
 @lru_cache
