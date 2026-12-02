@@ -14,17 +14,10 @@ import {
   Pill,
   RefreshCw,
   Send,
-  ShieldAlert,
   Stethoscope,
   User,
 } from "lucide-react";
 import { askDocumentChat } from "../services/api";
-
-const RELIABILITY_STYLES = {
-  reliable: { cls: "is-good", label: "Confirmed Reading" },
-  needs_verification: { cls: "is-warn", label: "Confirm With Doctor" },
-  unclear: { cls: "is-flag", label: "Unclear — Ask Doctor" },
-};
 
 const RANGE_LABELS = {
   within_report_range: { cls: "is-good", text: "Normal (Within Range)" },
