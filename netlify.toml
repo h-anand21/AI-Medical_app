@@ -5,6 +5,7 @@
 
 [build.environment]
   NODE_VERSION = "22"
+  VITE_API_URL = "https://ai-medical-app-7kqn.onrender.com"
 
 [[redirects]]
   from = "/*"
