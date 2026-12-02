@@ -48,6 +48,22 @@ class RawExtractedMedicine(BaseModel):
     bbox: list[int] | None = None
 
 
+class DiagramNode(BaseModel):
+    """Structured conceptual node inside a visible medical diagram or sketch."""
+
+    id: str
+    label: str
+    role: Literal["region", "highlight", "process", "source"] = "region"
+
+
+class DiagramEdge(BaseModel):
+    """Directional connection or pointer arrow inside a diagram."""
+
+    source_id: str
+    target_id: str
+    label: str | None = None
+
+
 class RawExtractedDiagram(BaseModel):
     """Visible medical diagram or chart information extracted by Vision AI."""
 
@@ -56,6 +72,12 @@ class RawExtractedDiagram(BaseModel):
     labels: list[str] = Field(default_factory=list)
     relationships: list[str] = Field(default_factory=list)
     annotations: list[str] = Field(default_factory=list)
+    diagram_nodes: list[DiagramNode] = Field(default_factory=list)
+    diagram_edges: list[DiagramEdge] = Field(default_factory=list)
+    redrawn_svg: str | None = Field(
+        default=None,
+        description="Clean simplified SVG schematic viewBox='0 0 420 260' redrawing visible sketch shapes & labels",
+    )
     educational_description: str | None = None
     page_number: int = 1
     bbox: list[int] | None = None
@@ -138,11 +160,14 @@ class ValidatedDiagramItem(BaseModel):
     labels: list[str] = Field(default_factory=list)
     relationships: list[str] = Field(default_factory=list)
     annotations: list[str] = Field(default_factory=list)
+    diagram_nodes: list[DiagramNode] = Field(default_factory=list)
+    diagram_edges: list[DiagramEdge] = Field(default_factory=list)
+    redrawn_svg: str | None = None
     educational_description: str = ""
     page_number: int = 1
     bbox: list[int] | None = None
     approximate_highlight_notice: str = (
-        "Bounding boxes are approximate model-generated visual regions."
+        "Bounding boxes and redrawn schematics are educational visualizations of visible annotations only."
     )
 
 

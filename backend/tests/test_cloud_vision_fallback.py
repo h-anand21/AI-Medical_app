@@ -253,3 +253,49 @@ def test_cloud_vision_skips_doctor_header_degrees_and_non_clinical_rows() -> Non
     assert len(parsed.tests) == 1
     assert parsed.tests[0].name == "Blood Pressure"
     assert parsed.tests[0].value == "110/80"
+
+
+def test_diagram_svg_sanitizer_blocks_xss_and_generates_fallback() -> None:
+    from app.schemas.analysis import RawExtractedDiagram
+    from app.services.diagram_service import sanitize_svg_schematic, validate_diagram_item
+
+    malicious_svg = (
+        '<svg viewBox="0 0 420 260" onload="alert(1)">'
+        '<script>alert("xss")</script>'
+        '<rect x="10" y="10" width="100" height="50" onclick="evil()" fill="#FFF8F2" />'
+        '<text x="20" y="30" fill="#2F2420">Appendix</text>'
+        "</svg>"
+    )
+    cleaned = sanitize_svg_schematic(malicious_svg)
+    assert cleaned is not None
+    assert "<script" not in cleaned
+    assert "onload" not in cleaned
+    assert "onclick" not in cleaned
+    assert "Appendix" in cleaned
+
+    # When AI omits redrawn_svg, deterministic fallback builder renders crisp vector boxes
+    raw_diag = RawExtractedDiagram(
+        diagram_type="anatomical_sketch",
+        title="Abdomen Sketch",
+        labels=["Abdomen", "Appendix"],
+        relationships=["Arrow points toward right lower quadrant"],
+    )
+    validated = validate_diagram_item(raw_diag)
+    assert validated.redrawn_svg is not None
+    assert "<svg" in validated.redrawn_svg
+    assert "Appendix" in validated.redrawn_svg
+
+
+def test_rxnorm_lookup_returns_reference_for_unseen_drug() -> None:
+    from app.services.lexicon_service import _RXNORM_CACHE, lookup_rxnorm_reference
+
+    _RXNORM_CACHE.clear()
+    fake_json = {"approximateGroup": {"candidate": [{"score": "50", "name": "Lisinopril Oral Tablet"}]}}
+    fake_resp = AsyncMock()
+    fake_resp.status_code = 200
+    fake_resp.json = lambda: fake_json
+
+    with patch("app.services.lexicon_service.httpx.AsyncClient.get", new=AsyncMock(return_value=fake_resp)):
+        ref = asyncio.run(lookup_rxnorm_reference("Tab. Lisinopril"))
+
+    assert ref == "NIH RxNorm Reference: Lisinopril Oral Tablet"

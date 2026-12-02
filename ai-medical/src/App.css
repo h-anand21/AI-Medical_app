@@ -2829,3 +2829,32 @@ body {
     flex-direction: column;
   }
 }
+
+.diagram-redraw-card {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--bg-card);
+  border: 1px dashed var(--border);
+}
+
+.diagram-redraw-caption {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--terracotta);
+  margin-bottom: 6px;
+}
+
+.diagram-redraw-stage {
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.diagram-redraw-stage svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}

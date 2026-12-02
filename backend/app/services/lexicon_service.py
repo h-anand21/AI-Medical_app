@@ -9,7 +9,11 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
+import httpx
+
 _LEXICON_PATH = Path(__file__).resolve().parents[1] / "data" / "medicine_lexicon.json"
+_RXNORM_APPROX_URL = "https://rxnav.nlm.nih.gov/REST/approximateTerm.json"
+_RXNORM_CACHE: dict[str, str | None] = {}
 _FORM_PREFIX_RE = re.compile(
     r"^\s*(?:\d+[\.\)]\s*)?(?:Tab(?:let)?\.?|Cap(?:sule)?\.?|Syp\.?|Syrup|Inj(?:ection)?\.?|Drops?|Cream|Gel|Oint(?:ment)?\.?|Susp(?:ension)?\.?)\s+",
     re.IGNORECASE,
@@ -101,3 +105,48 @@ def expand_abbreviations(
         if abbr in tokens:
             notes.append(f"{abbr.upper()}: {meaning}")
     return notes
+
+
+async def lookup_rxnorm_reference(raw_name: str | None) -> str | None:
+    """
+    Query the free public NIH RxNorm API (zero API key required) as a secondary
+    read-only composition/spelling reference when an unseen medication is not
+    in our offline lexicon. Never alters doctor spelling and fails silently offline.
+    """
+    _, stem = extract_dosage_form_prefix(raw_name)
+    cleaned = re.sub(r"[^A-Za-z0-9\-\s]", " ", stem).strip()
+    if len(cleaned) < 4:
+        return None
+    cache_key = cleaned.lower()
+    if cache_key in _RXNORM_CACHE:
+        return _RXNORM_CACHE[cache_key]
+
+    try:
+        async with httpx.AsyncClient(timeout=2.5) as client:
+            resp = await client.get(
+                _RXNORM_APPROX_URL,
+                params={"term": cleaned, "maxEntries": 1},
+            )
+        if resp.status_code != 200:
+            _RXNORM_CACHE[cache_key] = None
+            return None
+        candidates = (
+            resp.json()
+            .get("approximateGroup", {})
+            .get("candidate", [])
+        )
+        if not candidates:
+            _RXNORM_CACHE[cache_key] = None
+            return None
+        top = candidates[0]
+        score = float(top.get("score") or 0)
+        name = (top.get("name") or "").strip()
+        if score >= 35 and name:
+            ref = f"NIH RxNorm Reference: {name[:90]}"
+            _RXNORM_CACHE[cache_key] = ref
+            return ref
+    except Exception:
+        return None
+
+    _RXNORM_CACHE[cache_key] = None
+    return None

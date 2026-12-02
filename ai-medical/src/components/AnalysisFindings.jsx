@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   FlaskConical,
   Image as ImageIcon,
   Languages,
@@ -354,7 +355,7 @@ export function StructuredFindingsView({
           <div className="field-label" style={{ marginBottom: 0 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <ImageIcon size={15} color="var(--coral)" />
-              <strong>Visual Diagrams &amp; Labels ({diagrams.length})</strong>
+              <strong>Visual Diagrams &amp; Redrawn Schematics ({diagrams.length})</strong>
             </span>
           </div>
 
@@ -362,6 +363,20 @@ export function StructuredFindingsView({
             const key = `diag-${idx}`;
             const diagDesc =
               translatedResult?.diagram_descriptions?.[idx] || diag.educational_description;
+
+            const handleDownloadSvg = (e) => {
+              e.stopPropagation();
+              if (!diag.redrawn_svg) return;
+              const blob = new Blob([diag.redrawn_svg], { type: "image/svg+xml;charset=utf-8" });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = `${(diag.title || diag.diagram_type || "diagram").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.svg`;
+              document.body.appendChild(link);
+              link.click();
+              link.remove();
+              URL.revokeObjectURL(url);
+            };
 
             return (
               <div
@@ -372,9 +387,41 @@ export function StructuredFindingsView({
               >
                 <div className="finding-row-head">
                   <strong>{diag.title || diag.diagram_type}</strong>
-                  <span className="mint-pill">Page {diag.page_number}</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span className="mint-pill">Page {diag.page_number}</span>
+                    {!compact && diag.redrawn_svg && (
+                      <button
+                        type="button"
+                        className="btn-clay-secondary"
+                        style={{ padding: "4px 10px", fontSize: 11.5 }}
+                        onClick={handleDownloadSvg}
+                      >
+                        <Download size={12} />
+                        <span>SVG</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {diagDesc && <p className="finding-row-meta">{diagDesc}</p>}
+
+                {!compact && diag.redrawn_svg && (
+                  <div className="diagram-redraw-card">
+                    <div className="diagram-redraw-caption">
+                      AI Redrawn Clarity Sketch (Educational Only)
+                    </div>
+                    <div
+                      className="diagram-redraw-stage"
+                      dangerouslySetInnerHTML={{ __html: diag.redrawn_svg }}
+                    />
+                  </div>
+                )}
+
+                {diag.relationships?.length > 0 && (
+                  <p className="finding-row-meta" style={{ marginTop: 6 }}>
+                    Connections: {diag.relationships.join(" • ")}
+                  </p>
+                )}
+
                 {diag.labels?.length > 0 && (
                   <div className="tag-cloud" style={{ marginTop: 8 }}>
                     {diag.labels.map((label) => (

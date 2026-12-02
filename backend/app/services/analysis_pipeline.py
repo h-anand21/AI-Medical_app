@@ -21,6 +21,7 @@ from app.services.confidence_service import compute_field_reliability
 from app.services.diagram_service import validate_diagram_item
 from app.services.explanation_service import build_test_explanation
 from app.services.handwriting_service import reconcile_medicine_passes, select_best_pass2_match
+from app.services.lexicon_service import lookup_rxnorm_reference
 from app.services.image_processor import ProcessedPageImage, preprocess_page_image
 from app.services.medical_validator import validate_test_item
 from app.services.pdf_processor import render_pdf_pages
@@ -159,6 +160,14 @@ async def run_document_analysis(
                     has_source=has_source,
                 ),
             )
+            if (
+                settings.enable_public_drug_lookup
+                and validated_med.name
+                and not validated_med.lexicon_match
+            ):
+                rxnorm_info = await lookup_rxnorm_reference(validated_med.name)
+                if rxnorm_info:
+                    validated_med.generic_composition = rxnorm_info
             all_medicines.append(validated_med)
 
         # Diagrams & tables

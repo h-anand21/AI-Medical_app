@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     # Safety & Auth controls
     synthetic_demo_mode: bool = True
     allow_demo_guest: bool = True
+    enable_public_drug_lookup: bool = True
 
     # Optional Supabase / Postgres / Redis integration
     supabase_url: str = ""
