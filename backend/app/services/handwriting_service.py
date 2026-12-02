@@ -56,8 +56,7 @@ def _choose_best_display_name(
         best_lex = lex1 or lex2
 
     if best_lex:
-        form = prefix or best_lex.form
-        display = f"{form} {best_lex.canonical_name}".strip() if form else best_lex.canonical_name
+        display = f"{prefix} {best_lex.canonical_name}".strip() if prefix else best_lex.canonical_name
         return display, best_lex.generic, best_lex.category, True
 
     display = f"{prefix} {pass1_name}".strip() if (prefix and not extract_dosage_form_prefix(pass1_name)[0]) else pass1_name

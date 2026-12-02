@@ -181,3 +181,75 @@ def test_ocr_grounded_chat_returns_matching_fields() -> None:
     ans, fields = build_ocr_grounded_chat_answer(analysis, "What is my Hemoglobin level?")
     assert "Hemoglobin" in fields
     assert "9.8 g/dL" in ans
+
+
+def test_handwriting_stem_lexicon_and_abbreviation_enrichment() -> None:
+    from app.schemas.analysis import RawExtractedMedicine
+    from app.schemas.document import QualityMetrics
+    from app.services.confidence_service import compute_field_reliability
+    from app.services.handwriting_service import reconcile_medicine_passes
+
+    q = QualityMetrics(status="clear", blur_score=200.0, brightness=200.0, width=960, height=1280)
+    p1 = RawExtractedMedicine(
+        name="PANTAKIND RAET",
+        dosage=None,
+        frequency="bbf",
+        instructions="2T sf x 3 daily",
+        readability="partial",
+        source_text="Syp. PANTAKIND RAET - 2T sf",
+    )
+    p2 = RawExtractedMedicine(
+        name="Syp. PANTAKIND RAFT",
+        dosage="10",
+        readability="clear",
+    )
+    res = reconcile_medicine_passes(
+        p1,
+        p2,
+        lambda readability, agreement, has_source: compute_field_reliability(
+            q, readability, agreement, has_source
+        ),
+    )
+    assert res.agreement == "matched"
+    assert res.name == "Syp. Pantakind Raft"
+    assert res.lexicon_match is True
+    assert "Sodium Alginate" in (res.generic_composition or "")
+    assert any("BBF:" in note for note in res.abbreviation_notes)
+
+
+def test_cloud_vision_skips_doctor_header_degrees_and_non_clinical_rows() -> None:
+    header_response = {
+        "fullTextAnnotation": {
+            "pages": [
+                {
+                    "width": 960,
+                    "height": 1280,
+                    "blocks": [
+                        {
+                            "paragraphs": [
+                                {
+                                    "words": [
+                                        _word("MBBS", 50, 100, 120, 120),
+                                        _word("Consultant", 130, 100, 260, 120),
+                                        _word("(BD)", 270, 100, 320, 120),
+                                        _word("BP", 80, 400, 110, 420),
+                                        _word("110/80", 120, 400, 200, 420),
+                                        _word("I", 80, 500, 90, 520),
+                                        _word("time", 95, 500, 140, 520),
+                                        _word("x", 145, 500, 160, 520),
+                                        _word("RAFT", 165, 500, 220, 520),
+                                        _word("0", 230, 500, 250, 520),
+                                    ]
+                                }
+                            ]
+                        }
+                    ],
+                }
+            ]
+        }
+    }
+    parsed = parse_cloud_vision_to_extraction(header_response, page_number=1)
+    assert len(parsed.medicines) == 0
+    assert len(parsed.tests) == 1
+    assert parsed.tests[0].name == "Blood Pressure"
+    assert parsed.tests[0].value == "110/80"

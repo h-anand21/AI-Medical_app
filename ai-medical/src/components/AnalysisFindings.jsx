@@ -292,11 +292,16 @@ export function StructuredFindingsView({
                     {med.name || "Unconfirmed Medicine Name (Verify)"}
                   </strong>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {med.lexicon_match && (
+                      <span className="badge-reliability is-good">
+                        Lexicon Matched
+                      </span>
+                    )}
                     <span className={`badge-reliability ${rel.cls}`}>
                       {med.agreement === "matched"
                         ? "2-Pass Agreement"
                         : med.agreement === "mismatch"
-                          ? "2-Pass Mismatch (Nullified)"
+                          ? "2-Pass Mismatch (Verify)"
                           : rel.label}
                     </span>
                     <span className="badge-reliability is-warn">
@@ -305,11 +310,37 @@ export function StructuredFindingsView({
                     </span>
                   </div>
                 </div>
+                {med.generic_composition && (
+                  <p className="finding-row-meta" style={{ fontWeight: 600 }}>
+                    Composition: {med.generic_composition}
+                    {med.category ? ` • ${med.category}` : ""}
+                  </p>
+                )}
                 <p className="finding-row-meta">
-                  Dosage: <strong>{med.dosage || "Not confirmed"}</strong> •
-                  Frequency: <strong>{med.frequency || "Not confirmed"}</strong> •
+                  Dosage: <strong>{med.dosage || "Not confirmed"}</strong> •{" "}
+                  Frequency: <strong>{med.frequency || "Not confirmed"}</strong> •{" "}
                   Duration: <strong>{med.duration || "Not confirmed"}</strong>
                 </p>
+                {med.instructions && (
+                  <p className="finding-row-meta">
+                    Instructions: <strong>{med.instructions}</strong>
+                  </p>
+                )}
+                {(med.pass1_reading || med.pass2_reading) && med.agreement === "mismatch" && (
+                  <p className="finding-row-meta">
+                    Pass 1 read: <code>{med.pass1_reading || "—"}</code> • Pass 2 read:{" "}
+                    <code>{med.pass2_reading || "—"}</code>
+                  </p>
+                )}
+                {med.abbreviation_notes?.length > 0 && (
+                  <div className="tag-cloud" style={{ marginTop: 6 }}>
+                    {med.abbreviation_notes.map((note) => (
+                      <span key={note} className="mint-pill">
+                        {note}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {medExplanation && <p className="finding-row-meta">{medExplanation}</p>}
               </div>
             );
