@@ -151,3 +151,38 @@ def test_allowed_origins_strips_trailing_slashes():
         "https://example-frontend.app",
         "http://localhost:5173",
     ]
+
+
+def test_backup_gemini_key_pool_and_ephemeral_override():
+    from app.api.routes_analyze import _select_provider
+    from app.services.vision_adapter import GeminiVisionProvider
+
+    s = Settings(
+        vision_provider="gemini",
+        gemini_api_key="server-key-1",
+        gemini_api_keys="server-key-2, server-key-1",
+    )
+    assert s.gemini_key_pool == ["server-key-1", "server-key-2"]
+
+    base = GeminiVisionProvider(s)
+    overridden = _select_provider(
+        base,
+        s,
+        requested_provider="gemini",
+        custom_gemini_key="custom-tab-key",
+    )
+    assert isinstance(overridden, GeminiVisionProvider)
+    assert overridden._api_keys == ["custom-tab-key", "server-key-1", "server-key-2"]
+    # Confirm global Settings object was NOT mutated by ephemeral override
+    assert s.gemini_key_pool == ["server-key-1", "server-key-2"]
+
+    netlify_preflight = TestClient(app).options(
+        "/api/analyze/auto",
+        headers={
+            "Origin": "https://doc-re.netlify.app",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-gemini-api-key",
+        },
+    )
+    assert netlify_preflight.status_code == 200
+    assert netlify_preflight.headers.get("access-control-allow-origin") == "https://doc-re.netlify.app"
