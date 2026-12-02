@@ -260,9 +260,9 @@ function App() {
               languageLabel: item.language,
               time: item.created_at
                 ? new Date(item.created_at).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
                 : "Saved",
               summary: item.summary,
               fromBackend: true,
@@ -578,9 +578,8 @@ function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`app-layout ${
-          isSidebarFolded ? "sidebar-is-folded" : ""
-        }`}
+        className={`app-layout ${isSidebarFolded ? "sidebar-is-folded" : ""
+          }`}
       >
         <motion.div
           className="scroll-progress-bar"
@@ -682,7 +681,10 @@ function App() {
 
                   {/* 3. Upload Studio + How It Works Row */}
                   <div
-                    className="dashboard-middle-grid"
+                    className={`dashboard-middle-grid ${analysisStarted && (analysisResult || analysisError)
+                        ? "is-expanded"
+                        : ""
+                      }`}
                     ref={uploadSectionRef}
                   >
                     <UploadWorkspace {...uploadProps} />
@@ -1070,9 +1072,8 @@ function App() {
             <button
               key={id}
               type="button"
-              className={`mobile-bottom-btn ${
-                activePage === id ? "is-active" : ""
-              }`}
+              className={`mobile-bottom-btn ${activePage === id ? "is-active" : ""
+                }`}
               onClick={() => setActivePage(id)}
             >
               <Icon size={17} />

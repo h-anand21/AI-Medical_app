@@ -1466,6 +1466,23 @@ body {
   align-items: stretch;
 }
 
+.dashboard-middle-grid.is-expanded {
+  grid-template-columns: 1fr;
+}
+
+.dashboard-middle-grid.is-expanded .how-it-works-card {
+  padding: 20px 24px;
+}
+
+.dashboard-middle-grid.is-expanded .how-steps-wrapper {
+  margin: 4px 0;
+  padding: 8px 0;
+}
+
+.dashboard-middle-grid.is-expanded .visit-meta-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
 .upload-studio-card {
   padding: 24px 26px;
 }

@@ -134,7 +134,9 @@ def _preserved_response(
         translated_abbreviation_notes=[list(m.abbreviation_notes) for m in analysis.medicines],
         translated_medicine_categories=[m.category for m in analysis.medicines],
         translated_medicine_instructions=[m.instructions for m in analysis.medicines],
-        translated_disclaimer=analysis.disclaimer,
+        translated_disclaimer=VERIFIED_DISCLAIMERS.get(
+            target_language_code, analysis.disclaimer
+        ),
         **kwargs,
     )
 

@@ -561,7 +561,11 @@ function UploadWorkspace({
               </div>
 
               <div className="next-step-box">
-                <strong>{labels.importantLabel}</strong> {analysisResult.disclaimer}
+                <strong>{labels.importantLabel}</strong>{" "}
+                {resultLang !== "en" &&
+                /^Informational assistance only\./i.test(analysisResult.disclaimer || "")
+                  ? labels.verifiedDisclaimer
+                  : analysisResult.disclaimer}
               </div>
             </motion.div>
           );

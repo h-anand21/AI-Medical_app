@@ -135,7 +135,12 @@ export function StructuredFindingsView({
     (translatedResult?.translated_complaints?.length
       ? translatedResult.translated_complaints
       : meta.chief_complaints) || [];
-  const disclaimerText = translatedResult?.translated_disclaimer || analysis.disclaimer;
+  const rawDisclaimer =
+    translatedResult?.translated_disclaimer || analysis.disclaimer || "";
+  const disclaimerText =
+    activeLang !== "en" && /^Informational assistance only\./i.test(rawDisclaimer)
+      ? labels.verifiedDisclaimer
+      : rawDisclaimer;
   const docTypeLabel =
     labels.documentTypes?.[analysis.document_type] ||
     analysis.document_type.replace("_", " ");

@@ -11,6 +11,8 @@ export const REPORT_STRINGS = {
     clarityScore: "Clarity Score",
     importantLabel: "Important:",
     safetyVerificationLabel: "Safety & Verification Notice:",
+    verifiedDisclaimer:
+      "Informational assistance only. Does not diagnose diseases, prescribe medicines, or alter medication dosages. Verify unclear details with a qualified healthcare professional.",
     noSummaryReturned: "No summary returned.",
     explanationLanguage: "Explanation Language",
     translating: "Translating...",
@@ -111,6 +113,8 @@ export const REPORT_STRINGS = {
     clarityScore: "স্পষ্টতার মাত্রা",
     importantLabel: "গুরুত্বপূর্ণ:",
     safetyVerificationLabel: "সতর্কতা ও যাচাইকরণ বিজ্ঞপ্তি:",
+    verifiedDisclaimer:
+      "এটি শুধুমাত্র তথ্যমূলক সহায়তার জন্য। এটি কোনো রোগ নির্ণয় করে না, কোনো ওষুধের পরামর্শ দেয় না বা ওষুধের মাত্রা পরিবর্তন করে না। যেকোনো অস্পষ্ট তথ্য একজন যোগ্য চিকিৎসক বা ফার্মাসিস্টের সাথে যাচাই করুন।",
     noSummaryReturned: "কোনো সারসংক্ষেপ পাওয়া যায়নি।",
     explanationLanguage: "ব্যাখ্যার ভাষা",
     translating: "অনুবাদ করা হচ্ছে...",
@@ -212,6 +216,8 @@ export const REPORT_STRINGS = {
     clarityScore: "स्पष्टता स्कोर",
     importantLabel: "महत्वपूर्ण:",
     safetyVerificationLabel: "सुरक्षा और सत्यापन सूचना:",
+    verifiedDisclaimer:
+      "यह केवल जानकारी के लिए सहायता है। यह न तो बीमारी का निदान करता है, न ही दवा लिखता है और न ही दवा की खुराक बदलता है। किसी भी अस्पष्ट विवरण की पुष्टि योग्य डॉक्टर या फार्मासिस्ट से करें।",
     noSummaryReturned: "कोई सारांश उपलब्ध नहीं है।",
     explanationLanguage: "व्याख्या की भाषा",
     translating: "अनुवाद हो रहा है...",
