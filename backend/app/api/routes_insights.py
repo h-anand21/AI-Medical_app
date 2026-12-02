@@ -1,6 +1,6 @@
 """Grounded translation, document chatbot, and user-owned analysis history routes."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
 from app.api.routes_analyze import _select_provider, resolve_vision_provider
 from app.core.config import Settings, get_settings
@@ -34,12 +34,15 @@ router = APIRouter(prefix="/api", tags=["Insights & History"])
 async def translate_document_explanations(
     request: Request,  # noqa: ARG001
     body: TranslateRequest,
+    x_gemini_api_key: str | None = Header(default=None),
     _user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     provider: BaseVisionProvider = Depends(resolve_vision_provider),
 ) -> TranslateResponse:
     """Translate validated explanations while preserving original medicine names/units."""
-    active_provider = _select_provider(provider, settings, body.vision_provider)
+    active_provider = _select_provider(
+        provider, settings, body.vision_provider, x_gemini_api_key
+    )
     try:
         return await translate_analysis(
             analysis=body.analysis,
@@ -63,12 +66,15 @@ async def translate_document_explanations(
 async def chat_with_document(
     request: Request,  # noqa: ARG001
     body: ChatRequest,
+    x_gemini_api_key: str | None = Header(default=None),
     _user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     provider: BaseVisionProvider = Depends(resolve_vision_provider),
 ) -> ChatResponse:
     """Answer document questions grounded strictly in validated extracted JSON."""
-    active_provider = _select_provider(provider, settings, body.vision_provider)
+    active_provider = _select_provider(
+        provider, settings, body.vision_provider, x_gemini_api_key
+    )
     try:
         return await answer_document_question(
             analysis=body.analysis_context,

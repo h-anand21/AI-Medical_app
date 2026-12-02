@@ -26,12 +26,22 @@ def _select_provider(
     default_provider: BaseVisionProvider,
     settings: Settings,
     requested_provider: str | None,
+    custom_gemini_key: str | None = None,
 ) -> BaseVisionProvider:
-    """Respect test mock overrides while allowing UI provider switching at runtime."""
+    """Respect test mock overrides while allowing UI provider switching & ephemeral backup keys."""
     if default_provider.provider_name == "mock":
         return default_provider
-    if requested_provider:
-        return get_vision_provider(settings, override=requested_provider)
+    active_settings = settings
+    clean_custom = (custom_gemini_key or "").strip()
+    if clean_custom:
+        combined_pool = ",".join(
+            p for p in [settings.gemini_api_key, settings.gemini_api_keys] if p and p.strip()
+        )
+        active_settings = settings.model_copy(
+            update={"gemini_api_key": clean_custom, "gemini_api_keys": combined_pool}
+        )
+    if requested_provider or clean_custom:
+        return get_vision_provider(active_settings, override=requested_provider)
     return default_provider
 
 
@@ -43,8 +53,9 @@ async def _execute_analysis(
     settings: Settings,
     provider: BaseVisionProvider,
     vision_provider: str | None = None,
+    custom_gemini_key: str | None = None,
 ) -> AnalysisResultResponse:
-    active_provider = _select_provider(provider, settings, vision_provider)
+    active_provider = _select_provider(provider, settings, vision_provider, custom_gemini_key)
     raw_bytes = await file.read()
     validated = validate_upload_bytes(
         data=raw_bytes,
@@ -95,13 +106,14 @@ async def analyze_auto(
     document_type: str = Form("Medical Report"),
     language: str = Form("en"),
     vision_provider: str | None = Form(None),
+    x_gemini_api_key: str | None = Header(default=None),
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     provider: BaseVisionProvider = Depends(resolve_vision_provider),
 ) -> AnalysisResultResponse:
     """Auto-classify and analyze a medical report, prescription, or diagram."""
     return await _execute_analysis(
-        file, document_type, language, user, settings, provider, vision_provider
+        file, document_type, language, user, settings, provider, vision_provider, x_gemini_api_key
     )
 
 
@@ -112,13 +124,14 @@ async def analyze_report(
     file: UploadFile = File(...),
     language: str = Form("en"),
     vision_provider: str | None = Form(None),
+    x_gemini_api_key: str | None = Header(default=None),
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     provider: BaseVisionProvider = Depends(resolve_vision_provider),
 ) -> AnalysisResultResponse:
     """Analyze a printed medical/lab report."""
     return await _execute_analysis(
-        file, "Medical Report", language, user, settings, provider, vision_provider
+        file, "Medical Report", language, user, settings, provider, vision_provider, x_gemini_api_key
     )
 
 
@@ -129,13 +142,14 @@ async def analyze_prescription(
     file: UploadFile = File(...),
     language: str = Form("en"),
     vision_provider: str | None = Form(None),
+    x_gemini_api_key: str | None = Header(default=None),
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     provider: BaseVisionProvider = Depends(resolve_vision_provider),
 ) -> AnalysisResultResponse:
     """Analyze a handwritten prescription with two-pass verification."""
     return await _execute_analysis(
-        file, "Prescription", language, user, settings, provider, vision_provider
+        file, "Prescription", language, user, settings, provider, vision_provider, x_gemini_api_key
     )
 
 
@@ -146,11 +160,12 @@ async def analyze_diagram(
     file: UploadFile = File(...),
     language: str = Form("en"),
     vision_provider: str | None = Form(None),
+    x_gemini_api_key: str | None = Header(default=None),
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
     provider: BaseVisionProvider = Depends(resolve_vision_provider),
 ) -> AnalysisResultResponse:
     """Analyze medical diagrams, labels, arrows, and annotations."""
     return await _execute_analysis(
-        file, "Diagram", language, user, settings, provider, vision_provider
+        file, "Diagram", language, user, settings, provider, vision_provider, x_gemini_api_key
     )
