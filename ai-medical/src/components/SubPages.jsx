@@ -7,9 +7,11 @@ import {
   Cpu,
   Download,
   Eye,
+  EyeOff,
   FileText,
   Heart,
   HelpCircle,
+  KeyRound,
   Moon,
   Palette,
   Printer,
@@ -20,7 +22,12 @@ import {
 } from "lucide-react";
 import avatar3d from "../assets/3d/avatar-3d.jpg";
 import languages from "../languages";
-import { getApiBaseUrl, VISION_PROVIDERS } from "../services/api";
+import {
+  getApiBaseUrl,
+  getStoredCustomGeminiKey,
+  saveCustomGeminiKey,
+  VISION_PROVIDERS,
+} from "../services/api";
 import { COLOR_PALETTES, DEFAULT_PALETTE } from "../themes";
 import {
   DocumentChatPanel,
@@ -720,6 +727,31 @@ export function SettingsProfileView({
   const activeEngineMeta =
     VISION_PROVIDERS.find((p) => p.id === visionProvider) || VISION_PROVIDERS[0];
 
+  const [backupKeyInput, setBackupKeyInput] = useState(getStoredCustomGeminiKey);
+  const [savedBackupKey, setSavedBackupKey] = useState(getStoredCustomGeminiKey);
+  const [showKeyText, setShowKeyText] = useState(false);
+  const [keyStatusMsg, setKeyStatusMsg] = useState("");
+
+  const handleSaveBackupKey = (e) => {
+    e.preventDefault();
+    const cleaned = backupKeyInput.trim();
+    saveCustomGeminiKey(cleaned);
+    setSavedBackupKey(cleaned);
+    setBackupKeyInput(cleaned);
+    setKeyStatusMsg(
+      cleaned
+        ? "Backup Gemini API key saved for this browser tab."
+        : "Backup key cleared — using Render server key."
+    );
+  };
+
+  const handleClearBackupKey = () => {
+    saveCustomGeminiKey("");
+    setSavedBackupKey("");
+    setBackupKeyInput("");
+    setKeyStatusMsg("Cleared backup key — back to default Render server key.");
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 14 }}
@@ -850,6 +882,77 @@ export function SettingsProfileView({
               </motion.button>
             );
           })}
+        </div>
+
+        {/* Ephemeral Session Backup Gemini Key (If Primary Quota Hits) */}
+        <div
+          style={{
+            marginTop: 18,
+            padding: "16px 18px",
+            borderRadius: 16,
+            background: "var(--surface-elevated)",
+            border: "1px solid var(--border)",
+          }}
+        >
+          <div className="finding-row-head" style={{ marginBottom: 8 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <KeyRound size={16} color="var(--terracotta)" />
+              <strong style={{ fontSize: 14.5 }}>
+                Backup Gemini API Key (Optional — For Quota Limit Overflow)
+              </strong>
+            </span>
+            <span className="mint-pill">
+              {savedBackupKey ? "Backup Key Active (This Tab)" : "Using Server Key"}
+            </span>
+          </div>
+          <p style={{ fontSize: 12.5, color: "var(--text-muted)", marginBottom: 10 }}>
+            If the main Gemini key hits rate limits (429), paste a temporary backup Gemini API key
+            below. Held only in browser <code>sessionStorage</code> (clears when tab closes), sent
+            over HTTPS via <code>X-Gemini-Api-Key</code>, and never stored on the server.
+          </p>
+
+          <form
+            onSubmit={handleSaveBackupKey}
+            style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
+          >
+            <div className="clay-input-row" style={{ flex: "1 1 260px", margin: 0 }}>
+              <input
+                type={showKeyText ? "text" : "password"}
+                placeholder="Paste backup Gemini key..."
+                value={backupKeyInput}
+                onChange={(e) => setBackupKeyInput(e.target.value)}
+                aria-label="Optional backup Gemini API key"
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                className="clear-input-btn"
+                onClick={() => setShowKeyText((prev) => !prev)}
+                aria-label={showKeyText ? "Hide API key" : "Show API key"}
+              >
+                {showKeyText ? <EyeOff size={13} /> : <Eye size={13} />}
+              </button>
+            </div>
+            <button type="submit" className="btn-clay-primary">
+              <span>Use Backup Key</span>
+            </button>
+            {savedBackupKey && (
+              <button
+                type="button"
+                className="btn-clay-secondary"
+                onClick={handleClearBackupKey}
+              >
+                <span>Clear Key</span>
+              </button>
+            )}
+          </form>
+
+          {keyStatusMsg && (
+            <div className="selected-lang-chip" style={{ marginTop: 10 }}>
+              <CheckCircle2 size={14} />
+              <span>{keyStatusMsg}</span>
+            </div>
+          )}
         </div>
       </div>
 

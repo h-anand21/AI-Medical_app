@@ -4,7 +4,9 @@
  * file validation rejections, and unconfigured Vision AI providers.
  */
 
-const DEFAULT_API_BASE = "http://127.0.0.1:8000";
+const LOCAL_API_BASE = "http://127.0.0.1:8000";
+const PROD_RENDER_API_BASE = "https://ai-medical-app-7kqn.onrender.com";
+const SESSION_KEY_STORAGE = "ai-medical-custom-gemini-key";
 
 export const DEFAULT_VISION_PROVIDER = "auto";
 
@@ -49,7 +51,37 @@ export const VISION_PROVIDERS = [
 
 export function getApiBaseUrl() {
   const configured = import.meta.env?.VITE_API_URL;
-  return (configured || DEFAULT_API_BASE).replace(/\/+$/, "");
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname;
+    if (host && host !== "localhost" && host !== "127.0.0.1") {
+      return PROD_RENDER_API_BASE;
+    }
+  }
+  return LOCAL_API_BASE;
+}
+
+export function getStoredCustomGeminiKey() {
+  try {
+    return window.sessionStorage.getItem(SESSION_KEY_STORAGE) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveCustomGeminiKey(rawKey) {
+  try {
+    const cleaned = (rawKey || "").trim();
+    if (cleaned) {
+      window.sessionStorage.setItem(SESSION_KEY_STORAGE, cleaned);
+    } else {
+      window.sessionStorage.removeItem(SESSION_KEY_STORAGE);
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
 }
 
 export class ApiError extends Error {
@@ -66,6 +98,10 @@ function buildHeaders(authToken, extra = {}) {
   const headers = { ...extra };
   if (authToken) {
     headers.Authorization = `Bearer ${authToken}`;
+  }
+  const backupKey = getStoredCustomGeminiKey();
+  if (backupKey) {
+    headers["X-Gemini-Api-Key"] = backupKey;
   }
   return headers;
 }
@@ -152,6 +188,10 @@ function uploadMultipartWithProgress(path, formData, { onProgress, authToken, ti
     xhr.timeout = timeoutMs;
     if (authToken) {
       xhr.setRequestHeader("Authorization", `Bearer ${authToken}`);
+    }
+    const backupKey = getStoredCustomGeminiKey();
+    if (backupKey) {
+      xhr.setRequestHeader("X-Gemini-Api-Key", backupKey);
     }
 
     xhr.upload.onprogress = (evt) => {
