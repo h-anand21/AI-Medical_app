@@ -24,7 +24,7 @@ CLOUD_VISION_ENDPOINT = "https://vision.googleapis.com/v1/images:annotate"
 _TEST_ROW_RE = re.compile(
     r"^(?P<name>[A-Za-z][A-Za-z\-\(\)/\s\.]{1,42}?)"
     r"[\s:]+(?P<val>[+-]?\d+(?:,\d{3})*(?:\.\d+)?)"
-    r"(?:\s+(?P<unit>(?:g/dL|mg/dL|cells/uL|cells/µL|/uL|/µL|U/L|IU/L|mEq/L|mmol/L|ng/mL|pg/mL|%|x10\^\d+/[a-zA-Z]+|fL|pg|sec)))?"
+    r"(?:\s*(?P<unit>(?:/uL|/µL))|\s+(?P<unit2>(?:g/dL|mg/dL|cells/uL|cells/µL|U/L|IU/L|mEq/L|mmol/L|ng/mL|pg/mL|%|x10\^\d+/[a-zA-Z]+|fL|pg|sec)))?"
     r"(?:\s*\(?(?:Ref(?:erence)?[:\s]*)?(?P<low>\d+(?:\.\d+)?)\s*[-–to]+\s*(?P<high>\d+(?:\.\d+)?)\)?)?"
     r"\s*$",
     re.IGNORECASE,
@@ -32,8 +32,9 @@ _TEST_ROW_RE = re.compile(
 
 
 def _normalize_ocr_row_spacing(text: str) -> str:
-    """Fix Cloud Vision token spacing around slashes, parens, and punctuation."""
-    text = re.sub(r"\s*/\s*", "/", text)
+    """Fix Cloud Vision token spacing around unit slashes, parens, and punctuation."""
+    text = re.sub(r"(?<=[A-Za-z])\s*/\s*(?=[A-Za-z])", "/", text)
+    text = re.sub(r"\s+/\s+(?=[a-zA-Z])", " /", text)
     text = re.sub(r"\(\s+", "(", text)
     text = re.sub(r"\s+\)", ")", text)
     text = re.sub(r"\b(Tab|Cap|Syr|Inj)\s+\.", r"\1.", text, flags=re.IGNORECASE)
@@ -170,7 +171,10 @@ def parse_cloud_vision_to_extraction(
         line_text = _normalize_ocr_row_spacing(raw_line)
         table_rows.append([line_text])
         lowered = line_text.lower()
-        if any(skip in lowered for skip in ("synthetic test sample", "synthetic rx sample", "not real patient", "educational demo", "test name", "diagnostics lab", "dr. demo")) and not re.search(r"\d+\s*(?:g/dl|mg/dl|/ul|cells/ul|mg\b)", lowered):
+        if re.match(r"^rx\s*:?$", line_text, re.IGNORECASE) or (
+            any(skip in lowered for skip in ("synthetic test sample", "synthetic rx sample", "not real patient", "educational demo", "test name", "diagnostics lab", "dr. demo"))
+            and not re.search(r"\d+\s*(?:g/dl|mg/dl|/ul|cells/ul|mg\b)", lowered)
+        ):
             continue
 
         if _MED_HINT_RE.search(line_text) and not re.search(r"\b(?:g/dL|cells/uL|/uL|U/L|IU/L|mg/dL)\b", line_text, re.IGNORECASE):
@@ -203,7 +207,7 @@ def parse_cloud_vision_to_extraction(
             if name.lower() in {"date", "page", "patient", "sample", "age"}:
                 continue
             val = parse_numeric_value(test_m.group("val"))
-            unit = test_m.group("unit")
+            unit = test_m.group("unit") or test_m.group("unit2")
             low_s = test_m.group("low")
             high_s = test_m.group("high")
             ref = None
