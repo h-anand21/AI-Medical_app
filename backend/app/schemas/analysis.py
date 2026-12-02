@@ -120,6 +120,10 @@ class ValidatedMedicineItem(BaseModel):
     readability: ReadabilityLevel = "partial"
     reliability: ReliabilityLevel = "needs_verification"
     requires_professional_verification: bool = True
+    generic_composition: str | None = None
+    category: str | None = None
+    lexicon_match: bool = False
+    abbreviation_notes: list[str] = Field(default_factory=list)
     source_text: str | None = None
     page_number: int = 1
     bbox: list[int] | None = None

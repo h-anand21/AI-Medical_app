@@ -16,9 +16,21 @@ from app.schemas.analysis import (
     RawVLMExtraction,
     ReferenceRange,
 )
+from app.services.lexicon_service import find_lexicon_match
 from app.services.medical_validator import parse_numeric_value
 
 CLOUD_VISION_ENDPOINT = "https://vision.googleapis.com/v1/images:annotate"
+
+_HEADER_NOISE_RE = re.compile(
+    r"\b(?:mbbs|b\.h\.s|i\.r\.h\.s|f\.med|wbmc|mci|regd\.?\s*no|consultant|specialist|physician|clinic|hospital|township|kolkata|new delhi|timing|morn\.|eve\.|mobile|tel\.|email|synthetic test sample|synthetic rx sample|not real patient|educational demo|test name|diagnostics lab|dr\.\s*demo)\b",
+    re.IGNORECASE,
+)
+_CLINICAL_TEST_NAME_RE = re.compile(
+    r"\b(?:hemoglobin|hb|wbc|rbc|platelet|glucose|sugar|pulse|tsh|creatinine|bilirubin|urea|uric acid|hba1c|cholesterol|triglyceride|ldl|hdl|sgot|sgpt|esr|mcv|hematocrit|vitamin|calcium|sodium|potassium)\b",
+    re.IGNORECASE,
+)
+_BP_RE = re.compile(r"\b(?:BP|Blood\s*Pressure)\s*[-:=]?\s*(\d{2,3}\s*/\s*\d{2,3})\b", re.IGNORECASE)
+_PULSE_RE = re.compile(r"\b(?:P|Pulse)\s*[-:=]\s*(\d{2,3})(?:\s*/\s*-|\s*bpm)?\b", re.IGNORECASE)
 
 # Pattern: Test Name (text) + numeric value + optional unit + optional low - high range
 _TEST_ROW_RE = re.compile(
@@ -42,12 +54,13 @@ def _normalize_ocr_row_spacing(text: str) -> str:
     return " ".join(text.split())
 
 _MED_HINT_RE = re.compile(
-    r"\b(?:Tab\.?|Cap\.?|Syr\.?|Inj\.?|Drop|Drops|Gel|Cream|Rx|mg|mcg|ml|IU|twice daily|once daily|BD|OD|TDS|HS|x\s*\d+\s*days?)\b",
+    r"(?:\b(?:Tab\.?|Cap\.?|Syr\.?|Inj\.?|Drop|Drops|Gel|Cream|mg|mcg|ml|IU|twice daily|once daily|OD|BD|TDS|HS|tsf|bbf)\b|\bx\s*\d+\s*days?\b)",
     re.IGNORECASE,
 )
+_NUMBERED_LINE_RE = re.compile(r"^\d+[\.\)]\s*(.+)$")
 _DOSAGE_RE = re.compile(r"\b(\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|IU|%))\b", re.IGNORECASE)
 _FREQ_RE = re.compile(
-    r"\b(\d+\s*tab(?:let)?s?\s*(?:once|twice|thrice)\s*daily|once daily|twice daily|thrice daily|OD|BD|TDS|QID|HS)\b",
+    r"\b(\d+\s*(?:tab(?:let)?s?|cap(?:sule)?s?|tsf|tsp)?\s*(?:once|twice|thrice)\s*daily|\d+\s*x\s*\d+|2-2|1-1-1|1-0-1|once daily|twice daily|thrice daily|OD|BD|TDS|QID|HS|bbf|b/f|af)\b",
     re.IGNORECASE,
 )
 _DUR_RE = re.compile(r"\b(?:x|for)?\s*(\d+\s*(?:days?|weeks?|months?))\b", re.IGNORECASE)
@@ -64,6 +77,7 @@ async def call_cloud_vision_ocr(
             {
                 "image": {"content": base64.b64encode(image_bytes).decode("ascii")},
                 "features": [{"type": "DOCUMENT_TEXT_DETECTION"}],
+                "imageContext": {"languageHints": ["en"]},
             }
         ]
     }
@@ -168,24 +182,73 @@ def parse_cloud_vision_to_extraction(
     table_rows: list[list[str]] = []
 
     for raw_line, bbox in rows:
-        line_text = _normalize_ocr_row_spacing(raw_line)
+        # Strip non-ASCII OCR artifacts and fix punctuation spacing
+        ascii_clean = re.sub(r"[^\x20-\x7E]+", " ", raw_line)
+        line_text = _normalize_ocr_row_spacing(ascii_clean)
+        if not line_text:
+            continue
         table_rows.append([line_text])
         lowered = line_text.lower()
-        if re.match(r"^rx\s*:?$", line_text, re.IGNORECASE) or (
-            any(skip in lowered for skip in ("synthetic test sample", "synthetic rx sample", "not real patient", "educational demo", "test name", "diagnostics lab", "dr. demo"))
-            and not re.search(r"\d+\s*(?:g/dl|mg/dl|/ul|cells/ul|mg\b)", lowered)
-        ):
+
+        if re.match(r"^rx\s*:?$", line_text, re.IGNORECASE):
+            continue
+        if _HEADER_NOISE_RE.search(line_text) and not re.search(r"\d+\s*(?:g/dl|mg/dl|/ul|cells/ul)", lowered):
             continue
 
-        if _MED_HINT_RE.search(line_text) and not re.search(r"\b(?:g/dL|cells/uL|/uL|U/L|IU/L|mg/dL)\b", line_text, re.IGNORECASE):
+        # Vital signs (Blood Pressure / Pulse)
+        bp_m = _BP_RE.search(line_text)
+        if bp_m:
+            tests.append(
+                RawExtractedTest(
+                    name="Blood Pressure",
+                    value=bp_m.group(1).replace(" ", ""),
+                    unit="mmHg",
+                    reference_range=None,
+                    source_text=line_text,
+                    readability="partial",
+                    page_number=page_number,
+                    bbox=bbox,
+                )
+            )
+            continue
+
+        pulse_m = _PULSE_RE.search(line_text)
+        if pulse_m:
+            tests.append(
+                RawExtractedTest(
+                    name="Pulse",
+                    value=parse_numeric_value(pulse_m.group(1)),
+                    unit="bpm",
+                    reference_range=None,
+                    source_text=line_text,
+                    readability="partial",
+                    page_number=page_number,
+                    bbox=bbox,
+                )
+            )
+            continue
+
+        # Numbered medicine row OR medicine hint row (avoiding clinic/lab unit rows)
+        num_m = _NUMBERED_LINE_RE.match(line_text)
+        lex_cand = find_lexicon_match(num_m.group(1) if num_m else line_text)
+        is_med_row = (
+            _MED_HINT_RE.search(line_text) or (num_m is not None and lex_cand is not None)
+        ) and not re.search(r"\b(?:g/dL|cells/uL|/uL|U/L|IU/L|mg/dL)\b", line_text, re.IGNORECASE)
+
+        if is_med_row:
             dosage_m = _DOSAGE_RE.search(line_text)
             freq_m = _FREQ_RE.search(line_text)
             dur_m = _DUR_RE.search(line_text)
-            # Strip leading numbering like "1." and take medication prefix before dosage/dash/bracket
             clean_med = re.sub(r"^\d+[\.\)]\s*", "", line_text)
             med_name = clean_med.split(" - ")[0].split("[")[0].strip()
             if dosage_m and dosage_m.group(0) in med_name:
                 med_name = med_name[: med_name.find(dosage_m.group(0))].strip(" -:,.")
+            # Skip short stray sub-lines that are ONLY dosing directions (e.g. "1 cap. bbf") if already captured
+            if re.match(r"^\d+\s*(?:cap|tab|tsf|t\b)", med_name, re.IGNORECASE) and not lex_cand:
+                if medicines and not medicines[-1].frequency:
+                    medicines[-1].frequency = freq_m.group(1) if freq_m else line_text
+                    medicines[-1].source_text = f"{medicines[-1].source_text} | {line_text}"
+                continue
             medicines.append(
                 RawExtractedMedicine(
                     name=med_name or clean_med[:40],
@@ -204,10 +267,12 @@ def parse_cloud_vision_to_extraction(
         test_m = _TEST_ROW_RE.match(line_text)
         if test_m:
             name = test_m.group("name").strip(" :-.")
-            if name.lower() in {"date", "page", "patient", "sample", "age"}:
+            unit = test_m.group("unit") or test_m.group("unit2")
+            if name.lower() in {"date", "page", "patient", "sample", "age", "name", "sex"}:
+                continue
+            if not unit and not _CLINICAL_TEST_NAME_RE.search(name):
                 continue
             val = parse_numeric_value(test_m.group("val"))
-            unit = test_m.group("unit") or test_m.group("unit2")
             low_s = test_m.group("low")
             high_s = test_m.group("high")
             ref = None

@@ -8,6 +8,7 @@ class QualityMetrics(BaseModel):
 
     status: str = Field(description="clear | slightly_blurry | blurry | low_light")
     blur_score: float = Field(ge=0.0)
+    quality_score: float = Field(default=0.85, ge=0.0, le=1.0)
     brightness: float = Field(ge=0.0, le=255.0)
     width: int = Field(gt=0)
     height: int = Field(gt=0)

@@ -20,7 +20,7 @@ from app.schemas.document import PagePreviewMeta
 from app.services.confidence_service import compute_field_reliability
 from app.services.diagram_service import validate_diagram_item
 from app.services.explanation_service import build_test_explanation
-from app.services.handwriting_service import reconcile_medicine_passes
+from app.services.handwriting_service import reconcile_medicine_passes, select_best_pass2_match
 from app.services.image_processor import ProcessedPageImage, preprocess_page_image
 from app.services.medical_validator import validate_test_item
 from app.services.pdf_processor import render_pdf_pages
@@ -145,9 +145,10 @@ async def run_document_analysis(
                 except Exception as exc:
                     logger.info("Second handwriting pass skipped: %s", type(exc).__name__)
 
-        for idx, raw_med in enumerate(raw_page.medicines):
+        used_pass2: set[int] = set()
+        for raw_med in raw_page.medicines:
             raw_med.page_number = page.page_number
-            pass2_match = pass2_meds[idx] if idx < len(pass2_meds) else None
+            pass2_match = select_best_pass2_match(raw_med, pass2_meds, used_pass2)
             validated_med = reconcile_medicine_passes(
                 pass1=raw_med,
                 pass2=pass2_match,

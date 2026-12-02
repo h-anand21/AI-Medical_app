@@ -1,9 +1,18 @@
-"""Handwriting verification service with independent two-pass agreement checks."""
+"""Handwriting verification service with stem-aware two-pass agreement and lexicon enrichment."""
+
+from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 
 from app.schemas.analysis import RawExtractedMedicine, ValidatedMedicineItem
 from app.schemas.common import ReliabilityLevel
+from app.services.lexicon_service import (
+    expand_abbreviations,
+    extract_dosage_form_prefix,
+    find_lexicon_match,
+    normalize_med_stem,
+)
 
 
 def _normalize_token(text: str | None) -> str:
@@ -17,6 +26,65 @@ def _format_reading_summary(med: RawExtractedMedicine) -> str | None:
     return " ".join(parts) if parts else med.source_text
 
 
+def _names_agree(name1: str | None, name2: str | None) -> tuple[bool, float]:
+    """Compare medication stems ignoring 'Tab.'/'Cap.'/'Syp.' prefixes and minor 1-char OCR slips."""
+    stem1 = normalize_med_stem(name1)
+    stem2 = normalize_med_stem(name2)
+    if not stem1 or not stem2:
+        return False, 0.0
+    if stem1 == stem2:
+        return True, 1.0
+    ratio = SequenceMatcher(None, stem1, stem2).ratio()
+    return ratio >= 0.82, ratio
+
+
+def _choose_best_display_name(
+    pass1_name: str,
+    pass2_name: str | None,
+) -> tuple[str, str | None, str | None, bool]:
+    """Pick clean prefix + canonical lexicon name when closely matched."""
+    prefix1, _ = extract_dosage_form_prefix(pass1_name)
+    prefix2, _ = extract_dosage_form_prefix(pass2_name)
+    prefix = prefix1 or prefix2
+
+    lex1 = find_lexicon_match(pass1_name)
+    lex2 = find_lexicon_match(pass2_name) if pass2_name else None
+    best_lex = None
+    if lex1 and lex2:
+        best_lex = lex2 if lex2.similarity >= lex1.similarity else lex1
+    else:
+        best_lex = lex1 or lex2
+
+    if best_lex:
+        form = prefix or best_lex.form
+        display = f"{form} {best_lex.canonical_name}".strip() if form else best_lex.canonical_name
+        return display, best_lex.generic, best_lex.category, True
+
+    display = f"{prefix} {pass1_name}".strip() if (prefix and not extract_dosage_form_prefix(pass1_name)[0]) else pass1_name
+    return display, None, None, False
+
+
+def select_best_pass2_match(
+    pass1: RawExtractedMedicine,
+    pass2_candidates: list[RawExtractedMedicine],
+    used_indices: set[int],
+) -> RawExtractedMedicine | None:
+    """Match a Pass-1 medicine against Pass-2 candidates by stem similarity rather than index alone."""
+    best_idx = -1
+    best_score = 0.0
+    for idx, cand in enumerate(pass2_candidates):
+        if idx in used_indices:
+            continue
+        _, score = _names_agree(pass1.name, cand.name)
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+    if best_idx >= 0 and best_score >= 0.65:
+        used_indices.add(best_idx)
+        return pass2_candidates[best_idx]
+    return None
+
+
 def reconcile_medicine_passes(
     pass1: RawExtractedMedicine,
     pass2: RawExtractedMedicine | None,
@@ -24,8 +92,8 @@ def reconcile_medicine_passes(
 ) -> ValidatedMedicineItem:
     """
     Compare primary and independent second-pass readings.
-    If unreadable or passes disagree on critical medicine/dosage, return null
-    for unconfirmed values and require professional verification.
+    Preserves medicine names when stems match closely across dosage-form prefixes,
+    and returns null for genuinely disagreed or unreadable fields while keeping raw pass text visible.
     """
     p1_str = _format_reading_summary(pass1)
     p2_str = _format_reading_summary(pass2) if pass2 else None
@@ -52,26 +120,47 @@ def reconcile_medicine_passes(
             ),
         )
 
+    merged_freq = pass1.frequency or (pass2.frequency if pass2 else None)
+    merged_dur = pass1.duration or (pass2.duration if pass2 else None)
+    merged_instr = pass1.instructions or (pass2.instructions if pass2 else None)
+    abbrev_notes = expand_abbreviations(merged_freq, f"{merged_instr or ''} {pass1.source_text or ''}")
+
     if pass2 is None:
         agreement = "single_pass"
-        confirmed_name = pass1.name
+        display_name, generic_comp, category, lex_hit = _choose_best_display_name(pass1.name, None)
+        confirmed_name = display_name
         confirmed_dosage = pass1.dosage
     else:
-        name_match = _normalize_token(pass1.name) == _normalize_token(pass2.name)
-        dose_match = (
-            not pass1.dosage
-            or not pass2.dosage
-            or _normalize_token(pass1.dosage) == _normalize_token(pass2.dosage)
-        )
+        name_match, _ = _names_agree(pass1.name, pass2.name)
+        lex1 = find_lexicon_match(pass1.name)
+        lex2 = find_lexicon_match(pass2.name)
+        if not name_match and lex1 and lex2 and lex1.canonical_name == lex2.canonical_name:
+            name_match = True
+
+        d1_norm = _normalize_token(pass1.dosage)
+        d2_norm = _normalize_token(pass2.dosage)
+        dose_match = (not d1_norm) or (not d2_norm) or (d1_norm == d2_norm)
+
         if name_match and dose_match:
             agreement = "matched"
-            confirmed_name = pass1.name
-            confirmed_dosage = pass1.dosage
+            confirmed_name, generic_comp, category, lex_hit = _choose_best_display_name(
+                pass1.name, pass2.name
+            )
+            confirmed_dosage = pass1.dosage or pass2.dosage
+        elif name_match:
+            # Passes agreed on drug name, only strength/count conflicted -> keep name, nullify uncertain dose
+            agreement = "matched"
+            confirmed_name, generic_comp, category, lex_hit = _choose_best_display_name(
+                pass1.name, pass2.name
+            )
+            confirmed_dosage = None
         else:
             agreement = "mismatch"
-            # Return null for unconfirmed critical medicine fields on disagreement
-            confirmed_name = None if not name_match else pass1.name
+            confirmed_name = None
             confirmed_dosage = None if not dose_match else pass1.dosage
+            generic_comp = None
+            category = None
+            lex_hit = False
 
     reliability: ReliabilityLevel = reliability_fn(
         readability=pass1.readability,
@@ -81,28 +170,33 @@ def reconcile_medicine_passes(
 
     if agreement == "mismatch":
         explanation = (
-            "Two independent reading passes disagreed on this handwritten entry. "
-            "Original source image must be verified by a pharmacist or doctor."
+            f"Two reading passes differed (Pass 1: '{p1_str or 'unclear'}' vs "
+            f"Pass 2: '{p2_str or 'unclear'}'). Verify directly with a pharmacist or doctor."
         )
     else:
         dose_text = f" ({confirmed_dosage})" if confirmed_dosage else ""
+        comp_text = f" [{generic_comp}]" if generic_comp else ""
         explanation = (
-            f"Recorded medicine entry: {confirmed_name or 'Unconfirmed'}{dose_text}. "
+            f"Recorded medicine entry: {confirmed_name or 'Unconfirmed'}{dose_text}{comp_text}. "
             "Always confirm handwritten prescriptions with a qualified pharmacist or doctor."
         )
 
     return ValidatedMedicineItem(
         name=confirmed_name,
         dosage=confirmed_dosage,
-        frequency=pass1.frequency,
-        duration=pass1.duration,
-        instructions=pass1.instructions,
+        frequency=merged_freq,
+        duration=merged_dur,
+        instructions=merged_instr,
         pass1_reading=p1_str,
         pass2_reading=p2_str,
         agreement=agreement,
         readability=pass1.readability,
         reliability=reliability,
         requires_professional_verification=True,
+        generic_composition=generic_comp,
+        category=category,
+        lexicon_match=lex_hit,
+        abbreviation_notes=abbrev_notes,
         source_text=pass1.source_text,
         page_number=max(1, pass1.page_number),
         bbox=pass1.bbox,

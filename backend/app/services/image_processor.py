@@ -69,12 +69,21 @@ def preprocess_page_image(image_bytes: bytes, page_number: int = 1) -> Processed
     if min(width, height) < 400:
         warnings.append("Low image resolution detected (<400px).")
 
+    blur_factor = min(1.0, blur_score / 120.0)
+    bright_factor = 1.0 if 65.0 <= brightness <= 240.0 else 0.72
+    res_factor = min(1.0, min(width, height) / 600.0)
+    quality_score = round(
+        max(0.25, min(0.99, 0.55 * blur_factor + 0.25 * bright_factor + 0.20 * res_factor)),
+        2,
+    )
+
     return ProcessedPageImage(
         page_number=page_number,
         png_bytes=clean_png,
         quality=QualityMetrics(
             status=status_label,
             blur_score=round(blur_score, 2),
+            quality_score=quality_score,
             brightness=round(brightness, 2),
             width=width,
             height=height,
