@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import uploadCloud3d from "../assets/3d/upload-cloud-3d.jpg";
+import { getReportLabels, normalizeReportLangCode } from "../i18n/reportLabels";
 import { VISION_PROVIDERS } from "../services/api";
 import { ProviderErrorCard, StructuredFindingsView } from "./AnalysisFindings";
 import Tilt3DCard from "./Tilt3DCard";
@@ -470,86 +471,101 @@ function UploadWorkspace({
 
       {/* Analysis Result Panel */}
       <AnimatePresence>
-        {analysisStarted && analysisResult && (
-          <motion.div
-            className="result-clay-card"
-            initial={{ opacity: 0, y: 18, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.97 }}
-            transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <div
-              className="result-head-row"
-              style={{ justifyContent: "space-between", flexWrap: "wrap" }}
+        {analysisStarted && analysisResult && (() => {
+          const resultLang = normalizeReportLangCode(analysisResult?.language || language || "en");
+          const labels = getReportLabels(resultLang);
+          const docTypeDisplay =
+            labels.documentTypes?.[analysisResult.document_type] || analysisResult.document_type;
+          return (
+            <motion.div
+              className="result-clay-card"
+              initial={{ opacity: 0, y: 18, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.97 }}
+              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <motion.div
-                  className="result-check-3d"
-                  initial={{ scale: 0.5, rotate: -20 }}
-                  animate={{ scale: 1, rotate: 0 }}
-                  transition={{ type: "spring", stiffness: 380, damping: 18 }}
-                >
-                  <Check size={20} strokeWidth={3} />
-                </motion.div>
-                <div>
-                  <h4>Analysis Complete</h4>
-                  <p>
-                    {analysisResult.page_count} page(s) processed •{" "}
-                    {analysisResult.tests?.length || 0} tests •{" "}
-                    {analysisResult.medicines?.length || 0} medicines •{" "}
-                    {analysisResult.diagrams?.length || 0} diagrams
-                  </p>
+              <div
+                className="result-head-row"
+                style={{ justifyContent: "space-between", flexWrap: "wrap" }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <motion.div
+                    className="result-check-3d"
+                    initial={{ scale: 0.5, rotate: -20 }}
+                    animate={{ scale: 1, rotate: 0 }}
+                    transition={{ type: "spring", stiffness: 380, damping: 18 }}
+                  >
+                    <Check size={20} strokeWidth={3} />
+                  </motion.div>
+                  <div>
+                    <h4>{labels.analysisComplete}</h4>
+                    <p>
+                      {labels.formatProcessedSummary(
+                        analysisResult.page_count,
+                        analysisResult.tests?.length || 0,
+                        analysisResult.medicines?.length || 0,
+                        analysisResult.diagrams?.length || 0
+                      )}
+                    </p>
+                  </div>
                 </div>
+
+                {onOpenDetailedReport && (
+                  <button
+                    type="button"
+                    className="btn-clay-primary"
+                    onClick={onOpenDetailedReport}
+                  >
+                    <span>{labels.fullReportAndChat}</span>
+                    <ArrowRight size={15} />
+                  </button>
+                )}
               </div>
 
-              {onOpenDetailedReport && (
-                <button
-                  type="button"
-                  className="btn-clay-primary"
-                  onClick={onOpenDetailedReport}
-                >
-                  <span>Full Report &amp; Chat</span>
-                  <ArrowRight size={15} />
-                </button>
-              )}
-            </div>
+              <div className="result-tiles-grid">
+                {[
+                  { label: labels.detectedType, value: docTypeDisplay },
+                  {
+                    label: labels.languageTile,
+                    value: `${selectedLanguage?.name} — ${selectedLanguage?.nativeName}`,
+                  },
+                  {
+                    label: labels.pagesTile,
+                    value: labels.formatPageCount(analysisResult.page_count),
+                  },
+                  {
+                    label: labels.clarityScore,
+                    value: `${Math.round((analysisResult.quality_summary?.quality_score || 0) * 100)}%`,
+                  },
+                ].map((tile, idx) => (
+                  <motion.div
+                    key={tile.label}
+                    className="result-clay-tile"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.3, delay: idx * 0.07 }}
+                    whileHover={{ y: -2 }}
+                  >
+                    <span>{tile.label}</span>
+                    <strong>{tile.value}</strong>
+                  </motion.div>
+                ))}
+              </div>
 
-            <div className="result-tiles-grid">
-              {[
-                { label: "Detected Type", value: analysisResult.document_type },
-                {
-                  label: "Language",
-                  value: `${selectedLanguage?.name} — ${selectedLanguage?.nativeName}`,
-                },
-                { label: "Pages", value: `${analysisResult.page_count} page(s)` },
-                {
-                  label: "Clarity Score",
-                  value: `${Math.round((analysisResult.quality_summary?.quality_score || 0) * 100)}%`,
-                },
-              ].map((tile, idx) => (
-                <motion.div
-                  key={tile.label}
-                  className="result-clay-tile"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.3, delay: idx * 0.07 }}
-                  whileHover={{ y: -2 }}
-                >
-                  <span>{tile.label}</span>
-                  <strong>{tile.value}</strong>
-                </motion.div>
-              ))}
-            </div>
+              <div style={{ marginTop: 14 }}>
+                <StructuredFindingsView
+                  analysis={analysisResult}
+                  targetLanguageCode={language}
+                  compact
+                />
+              </div>
 
-            <div style={{ marginTop: 14 }}>
-              <StructuredFindingsView analysis={analysisResult} compact />
-            </div>
-
-            <div className="next-step-box">
-              <strong>Important:</strong> {analysisResult.disclaimer}
-            </div>
-          </motion.div>
-        )}
+              <div className="next-step-box">
+                <strong>{labels.importantLabel}</strong> {analysisResult.disclaimer}
+              </div>
+            </motion.div>
+          );
+        })()}
       </AnimatePresence>
     </Tilt3DCard>
   );

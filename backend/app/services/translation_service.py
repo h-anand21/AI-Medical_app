@@ -18,6 +18,73 @@ LANGUAGE_LABELS = {
     "en": "English",
     "hi": "Hindi",
     "bn": "Bengali",
+    "te": "Telugu",
+    "ta": "Tamil",
+    "mr": "Marathi",
+    "gu": "Gujarati",
+    "kn": "Kannada",
+    "ml": "Malayalam",
+    "pa": "Punjabi",
+    "or": "Odia",
+    "as": "Assamese",
+    "ur": "Urdu",
+    "ne": "Nepali",
+    "sa": "Sanskrit",
+    "mai": "Maithili",
+    "kok": "Konkani",
+    "sd": "Sindhi",
+    "ks": "Kashmiri",
+    "mni": "Manipuri",
+    "doi": "Dogri",
+    "brx": "Bodo",
+    "sat": "Santali",
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "it": "Italian",
+    "pt": "Portuguese",
+    "ru": "Russian",
+    "ar": "Arabic",
+    "zh": "Chinese",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "tr": "Turkish",
+    "vi": "Vietnamese",
+    "id": "Indonesian",
+    "th": "Thai",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "uk": "Ukrainian",
+    "fa": "Persian",
+    "he": "Hebrew",
+    "sw": "Swahili",
+    "ro": "Romanian",
+    "el": "Greek",
+    "cs": "Czech",
+    "hu": "Hungarian",
+    "sv": "Swedish",
+    "da": "Danish",
+    "fi": "Finnish",
+    "no": "Norwegian",
+}
+_NAME_TO_CODE = {name.lower(): code for code, name in LANGUAGE_LABELS.items()}
+
+VERIFIED_DISCLAIMERS = {
+    "en": (
+        "Informational assistance only. Does not diagnose diseases, prescribe "
+        "medicines, or alter medication dosages. Verify unclear details with a "
+        "qualified healthcare professional."
+    ),
+    "bn": (
+        "এটি শুধুমাত্র তথ্যমূলক সহায়তার জন্য। এটি কোনো রোগ নির্ণয় করে না, কোনো "
+        "ওষুধের পরামর্শ দেয় না বা ওষুধের মাত্রা পরিবর্তন করে না। যেকোনো অস্পষ্ট তথ্য "
+        "একজন যোগ্য চিকিৎসক বা ফার্মাসিস্টের সাথে যাচাই করুন।"
+    ),
+    "hi": (
+        "यह केवल जानकारी के लिए सहायता है। यह न तो बीमारी का निदान करता है, न ही "
+        "दवा लिखता है और न ही दवा की खुराक बदलता है। किसी भी अस्पष्ट विवरण की पुष्टि "
+        "योग्य डॉक्टर या फार्मासिस्ट से करें।"
+    ),
 }
 
 
@@ -26,6 +93,50 @@ class _TranslatedPayload(BaseModel):
     test_explanations: list[str] = Field(default_factory=list)
     medicine_explanations: list[str] = Field(default_factory=list)
     diagram_descriptions: list[str] = Field(default_factory=list)
+    translated_complaints: list[str] = Field(default_factory=list)
+    translated_advised_tests: list[str] = Field(default_factory=list)
+    translated_abbreviation_notes: list[list[str]] = Field(default_factory=list)
+    translated_medicine_categories: list[str | None] = Field(default_factory=list)
+    translated_medicine_instructions: list[str | None] = Field(default_factory=list)
+    translated_disclaimer: str = ""
+    preserved_notice: str = ""
+
+
+def _resolve_language(target_language: str) -> tuple[str, str]:
+    raw = (target_language or "en").strip()
+    low = raw.lower()
+    if low in LANGUAGE_LABELS:
+        return low, LANGUAGE_LABELS[low]
+    if low in _NAME_TO_CODE:
+        code = _NAME_TO_CODE[low]
+        return code, LANGUAGE_LABELS[code]
+    return low, raw
+
+
+def _preserved_response(
+    analysis: AnalysisResultResponse,
+    target_language: str,
+    target_language_code: str,
+    preserved_notice: str | None = None,
+) -> TranslateResponse:
+    kwargs: dict = {}
+    if preserved_notice:
+        kwargs["preserved_notice"] = preserved_notice
+    return TranslateResponse(
+        target_language=target_language,
+        target_language_code=target_language_code,
+        translated_summary=analysis.summary,
+        test_explanations=[t.explanation for t in analysis.tests],
+        medicine_explanations=[m.explanation for m in analysis.medicines],
+        diagram_descriptions=[d.educational_description for d in analysis.diagrams],
+        translated_complaints=list(analysis.metadata.chief_complaints),
+        translated_advised_tests=list(analysis.metadata.advised_tests),
+        translated_abbreviation_notes=[list(m.abbreviation_notes) for m in analysis.medicines],
+        translated_medicine_categories=[m.category for m in analysis.medicines],
+        translated_medicine_instructions=[m.instructions for m in analysis.medicines],
+        translated_disclaimer=analysis.disclaimer,
+        **kwargs,
+    )
 
 
 async def translate_analysis(
@@ -34,17 +145,10 @@ async def translate_analysis(
     provider: BaseVisionProvider,
 ) -> TranslateResponse:
     """Translate validated explanations while keeping numbers, units, and medicine names intact."""
-    lang_code = target_language.strip().lower()
-    lang_name = LANGUAGE_LABELS.get(lang_code, target_language.strip())
+    lang_code, lang_name = _resolve_language(target_language)
 
-    if lang_code in ("en", "english"):
-        return TranslateResponse(
-            target_language="English",
-            translated_summary=analysis.summary,
-            test_explanations=[t.explanation for t in analysis.tests],
-            medicine_explanations=[m.explanation for m in analysis.medicines],
-            diagram_descriptions=[d.educational_description for d in analysis.diagrams],
-        )
+    if lang_code == "en":
+        return _preserved_response(analysis, "English", "en")
 
     if not provider.is_configured():
         raise ProviderNotConfiguredError(
@@ -53,12 +157,10 @@ async def translate_analysis(
 
     active_provider = getattr(provider, "last_used_provider", provider.provider_name)
     if provider.provider_name == "cloud_vision" or active_provider == "cloud_vision":
-        return TranslateResponse(
-            target_language=f"{lang_name} (OCR Preserved)",
-            translated_summary=analysis.summary,
-            test_explanations=[t.explanation for t in analysis.tests],
-            medicine_explanations=[m.explanation for m in analysis.medicines],
-            diagram_descriptions=[d.educational_description for d in analysis.diagrams],
+        return _preserved_response(
+            analysis,
+            f"{lang_name} (OCR Preserved)",
+            lang_code,
             preserved_notice=(
                 "Cloud Vision OCR extracts original text & values without AI translation. "
                 "Switch Vision Engine to Google Gemini or Ollama in Settings for translated output."
@@ -70,6 +172,15 @@ async def translate_analysis(
         "test_explanations": [t.explanation for t in analysis.tests],
         "medicine_explanations": [m.explanation for m in analysis.medicines],
         "diagram_descriptions": [d.educational_description for d in analysis.diagrams],
+        "chief_complaints": list(analysis.metadata.chief_complaints),
+        "advised_tests": list(analysis.metadata.advised_tests),
+        "abbreviation_notes": [list(m.abbreviation_notes) for m in analysis.medicines],
+        "medicine_categories": [m.category for m in analysis.medicines],
+        "medicine_instructions": [m.instructions for m in analysis.medicines],
+        "disclaimer": analysis.disclaimer,
+        "preserved_notice": (
+            "Original medicine names, numeric values, and clinical units are preserved verbatim."
+        ),
     }
 
     prompt = (
@@ -82,12 +193,10 @@ async def translate_analysis(
         result = await provider.generate_structured_text(prompt, _TranslatedPayload)
     except ProviderExecutionError:
         if provider.provider_name == "auto":
-            return TranslateResponse(
-                target_language=f"{lang_name} (OCR Preserved)",
-                translated_summary=analysis.summary,
-                test_explanations=[t.explanation for t in analysis.tests],
-                medicine_explanations=[m.explanation for m in analysis.medicines],
-                diagram_descriptions=[d.educational_description for d in analysis.diagrams],
+            return _preserved_response(
+                analysis,
+                f"{lang_name} (OCR Preserved)",
+                lang_code,
                 preserved_notice=(
                     "Gemini translation was unavailable; original validated English fields preserved."
                 ),
@@ -96,6 +205,7 @@ async def translate_analysis(
 
     return TranslateResponse(
         target_language=lang_name,
+        target_language_code=lang_code,
         translated_summary=enforce_safe_output_text(result.translated_summary),
         test_explanations=[enforce_safe_output_text(x) for x in result.test_explanations],
         medicine_explanations=[
@@ -104,4 +214,35 @@ async def translate_analysis(
         diagram_descriptions=[
             enforce_safe_output_text(x) for x in result.diagram_descriptions
         ],
+        translated_complaints=[
+            enforce_safe_output_text(x) for x in result.translated_complaints if x
+        ],
+        translated_advised_tests=[
+            enforce_safe_output_text(x) for x in result.translated_advised_tests if x
+        ],
+        translated_abbreviation_notes=[
+            [enforce_safe_output_text(n) for n in notes if n]
+            for notes in result.translated_abbreviation_notes
+        ],
+        translated_medicine_categories=[
+            enforce_safe_output_text(c) if c else None
+            for c in result.translated_medicine_categories
+        ],
+        translated_medicine_instructions=[
+            enforce_safe_output_text(instr) if instr else None
+            for instr in result.translated_medicine_instructions
+        ],
+        translated_disclaimer=(
+            VERIFIED_DISCLAIMERS.get(lang_code)
+            or (
+                enforce_safe_output_text(result.translated_disclaimer)
+                if result.translated_disclaimer
+                else None
+            )
+        ),
+        **(
+            {"preserved_notice": enforce_safe_output_text(result.preserved_notice)}
+            if result.preserved_notice
+            else {}
+        ),
     )

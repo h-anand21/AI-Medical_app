@@ -17,10 +17,17 @@ class TranslateResponse(BaseModel):
     """Translated explanation preserving original medicine names, numbers, and units."""
 
     target_language: str
+    target_language_code: str | None = None
     translated_summary: str
     test_explanations: list[str] = Field(default_factory=list)
     medicine_explanations: list[str] = Field(default_factory=list)
     diagram_descriptions: list[str] = Field(default_factory=list)
+    translated_complaints: list[str] = Field(default_factory=list)
+    translated_advised_tests: list[str] = Field(default_factory=list)
+    translated_abbreviation_notes: list[list[str]] = Field(default_factory=list)
+    translated_medicine_categories: list[str | None] = Field(default_factory=list)
+    translated_medicine_instructions: list[str | None] = Field(default_factory=list)
+    translated_disclaimer: str | None = None
     preserved_notice: str = (
         "Original medicine names, numeric values, and clinical units are preserved verbatim."
     )

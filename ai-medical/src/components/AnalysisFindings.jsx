@@ -17,62 +17,22 @@ import {
   Stethoscope,
   User,
 } from "lucide-react";
+import {
+  formatTimingLocalized,
+  getMedicineFormLocalized,
+  getReportLabels,
+  normalizeReportLangCode,
+} from "../i18n/reportLabels";
 import { askDocumentChat } from "../services/api";
 
-const RANGE_LABELS = {
-  within_report_range: { cls: "is-good", text: "Normal (Within Range)" },
-  below_report_range: { cls: "is-flag", text: "Low (Below Range)" },
-  above_report_range: { cls: "is-flag", text: "High (Above Range)" },
-  range_not_provided: { cls: "is-neutral", text: "Recorded Value" },
-  invalid_range: { cls: "is-warn", text: "Check Printed Range" },
-  unknown: { cls: "is-warn", text: "Needs Verification" },
+const RANGE_CLASSES = {
+  within_report_range: "is-good",
+  below_report_range: "is-flag",
+  above_report_range: "is-flag",
+  range_not_provided: "is-neutral",
+  invalid_range: "is-warn",
+  unknown: "is-warn",
 };
-
-function getMedicineFormLabel(name = "") {
-  const lower = name.trim().toLowerCase();
-  if (/^inj\.?\b/.test(lower)) return "Injection";
-  if (/^tab\.?\b/.test(lower)) return "Tablet";
-  if (/^cap\.?\b/.test(lower)) return "Capsule";
-  if (/^(syp|syrup)\b/.test(lower)) return "Syrup / Liquid";
-  if (/^drops?\b/.test(lower)) return "Drops";
-  if (/^(gel|cream|oint)\b/.test(lower)) return "Topical";
-  return "Medicine";
-}
-
-function formatTimingFriendly(frequency, instructions) {
-  const freq = (frequency || "").trim();
-  const instr = (instructions || "").trim();
-  const combined = `${freq} ${instr}`.toLowerCase();
-
-  if (!freq && !instr) return "Ask doctor or pharmacist";
-  if (/\bstat\b/.test(combined)) {
-    const route = /\bi\/?m\b/.test(combined)
-      ? " (via muscle injection)"
-      : /\bi\/?v\b/.test(combined)
-        ? " (via IV injection)"
-        : "";
-    return `Right away — Single dose${route}${freq ? ` (${freq})` : ""}`;
-  }
-  if (/\bbbf\b|\bbefore\s*breakfast\b/.test(combined)) {
-    return `Before breakfast${freq ? ` (${freq})` : ""}`;
-  }
-  if (/\bb\/?f\b|\bac\b|\bbefore\s*food\b/.test(combined)) {
-    return `Before meals${freq ? ` (${freq})` : ""}`;
-  }
-  if (/\ba\/?f\b|\bpc\b|\bafter\s*food\b/.test(combined)) {
-    return `After meals${freq ? ` (${freq})` : ""}`;
-  }
-  if (/^(od|1-0-0|once daily)$/i.test(freq)) return `Once a day (${freq})`;
-  if (/^(bd|bid|1-0-1|2-2|twice daily)$/i.test(freq)) {
-    return `Twice a day — Morning & Night (${freq})`;
-  }
-  if (/^(tds|tid|1-1-1|thrice daily)$/i.test(freq)) {
-    return `3 times a day (${freq})`;
-  }
-  if (/^(hs|0-0-1)$/i.test(freq)) return `At bedtime (${freq})`;
-  if (/\bsos\b/i.test(freq)) return `Only when needed (${freq})`;
-  return freq || instr;
-}
 
 /**
  * Displays honest, actionable feedback when FastAPI returns an error or
@@ -152,14 +112,33 @@ export function StructuredFindingsView({
 }) {
   if (!analysis) return null;
 
+  const activeLang = normalizeReportLangCode(
+    translatedResult?.target_language_code ||
+      translatedResult?.target_language ||
+      analysis.language ||
+      targetLanguageCode ||
+      "en"
+  );
+  const labels = getReportLabels(activeLang);
+
   const summaryText =
-    translatedResult?.translated_summary || analysis.summary || "No summary returned.";
+    translatedResult?.translated_summary || analysis.summary || labels.noSummaryReturned;
   const meta = analysis.metadata || {};
   const tests = analysis.tests || [];
   const medicines = analysis.medicines || [];
   const diagrams = analysis.diagrams || [];
-  const advisedTests = meta.advised_tests || [];
-  const complaints = meta.chief_complaints || [];
+  const advisedTests =
+    (translatedResult?.translated_advised_tests?.length
+      ? translatedResult.translated_advised_tests
+      : meta.advised_tests) || [];
+  const complaints =
+    (translatedResult?.translated_complaints?.length
+      ? translatedResult.translated_complaints
+      : meta.chief_complaints) || [];
+  const disclaimerText = translatedResult?.translated_disclaimer || analysis.disclaimer;
+  const docTypeLabel =
+    labels.documentTypes?.[analysis.document_type] ||
+    analysis.document_type.replace("_", " ");
   const qualityWarnings = analysis.quality_summary?.warnings || [];
   const allWarnings = [...new Set([...(analysis.warnings || []), ...qualityWarnings])];
 
@@ -190,7 +169,7 @@ export function StructuredFindingsView({
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Languages size={16} color="var(--terracotta)" />
             <span style={{ fontSize: 13, fontWeight: 700 }}>
-              Explanation Language
+              {labels.explanationLanguage}
             </span>
           </div>
 
@@ -198,7 +177,7 @@ export function StructuredFindingsView({
             <select
               value={targetLanguageCode}
               onChange={(e) => onChangeTargetLanguage?.(e.target.value)}
-              aria-label="Translate explanation language"
+              aria-label={labels.explanationLanguage}
               style={{
                 padding: "6px 10px",
                 borderRadius: 10,
@@ -208,7 +187,7 @@ export function StructuredFindingsView({
                 fontSize: 13,
               }}
             >
-              {availableLanguages.slice(0, 12).map((lang) => (
+              {availableLanguages.map((lang) => (
                 <option key={lang.code} value={lang.code}>
                   {lang.name} ({lang.nativeName})
                 </option>
@@ -224,10 +203,10 @@ export function StructuredFindingsView({
               {isTranslating ? (
                 <>
                   <Loader2 size={14} className="spin-icon" />
-                  <span>Translating...</span>
+                  <span>{labels.translating}</span>
                 </>
               ) : (
-                <span>Translate Safely</span>
+                <span>{labels.translateSafely}</span>
               )}
             </button>
           </div>
@@ -251,9 +230,9 @@ export function StructuredFindingsView({
       {/* Senior-Friendly Visit Overview Banner */}
       <div className="visit-overview-card">
         <div className="finding-row-head" style={{ marginBottom: 10 }}>
-          <strong style={{ fontSize: 16 }}>Prescription &amp; Visit Overview</strong>
+          <strong style={{ fontSize: 16 }}>{labels.visitOverviewTitle}</strong>
           <span className="mint-pill">
-            {analysis.provider} • {analysis.document_type.replace("_", " ")}
+            {analysis.provider} • {docTypeLabel}
           </span>
         </div>
 
@@ -262,7 +241,7 @@ export function StructuredFindingsView({
             {patientDisplay && (
               <div className="visit-meta-tile">
                 <span className="visit-meta-label">
-                  <User size={13} /> Patient Name
+                  <User size={13} /> {labels.patientName}
                 </span>
                 <strong>{patientDisplay}</strong>
               </div>
@@ -270,7 +249,7 @@ export function StructuredFindingsView({
             {doctorDisplay && (
               <div className="visit-meta-tile">
                 <span className="visit-meta-label">
-                  <Stethoscope size={13} /> Doctor &amp; Clinic
+                  <Stethoscope size={13} /> {labels.doctorClinic}
                 </span>
                 <strong>{doctorDisplay}</strong>
               </div>
@@ -278,7 +257,7 @@ export function StructuredFindingsView({
             {meta.document_date && (
               <div className="visit-meta-tile">
                 <span className="visit-meta-label">
-                  <Calendar size={13} /> Visit Date
+                  <Calendar size={13} /> {labels.visitDate}
                 </span>
                 <strong>{meta.document_date}</strong>
               </div>
@@ -286,7 +265,7 @@ export function StructuredFindingsView({
             {complaints.length > 0 && (
               <div className="visit-meta-tile">
                 <span className="visit-meta-label">
-                  <ClipboardList size={13} /> Health Reason / Symptoms
+                  <ClipboardList size={13} /> {labels.healthReasonSymptoms}
                 </span>
                 <strong>{complaints.join(", ")}</strong>
               </div>
@@ -310,7 +289,7 @@ export function StructuredFindingsView({
           <div className="field-label" style={{ marginBottom: 8 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <ClipboardList size={15} color="var(--emerald)" />
-              <strong>Tests Recommended to Get Done ({advisedTests.length})</strong>
+              <strong>{labels.advisedTestsTitle(advisedTests.length)}</strong>
             </span>
           </div>
           <div className="tag-cloud">
@@ -330,18 +309,23 @@ export function StructuredFindingsView({
           <div className="field-label" style={{ marginBottom: 0 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <FlaskConical size={16} color="var(--emerald)" />
-              <strong>Measured Vitals &amp; Test Values ({tests.length})</strong>
+              <strong>{labels.measuredVitalsTitle(tests.length)}</strong>
             </span>
           </div>
 
           <div className="vitals-readout-grid">
             {(compact ? tests.slice(0, 4) : tests).map((item, idx) => {
               const key = `test-${idx}`;
-              const rangeMeta = RANGE_LABELS[item.range_status] || RANGE_LABELS.unknown;
+              const rangeCls = RANGE_CLASSES[item.range_status] || RANGE_CLASSES.unknown;
+              const rangeText =
+                labels.rangeLabels?.[item.range_status] || labels.rangeLabels.unknown;
               const valueStr =
                 item.value !== null && item.value !== undefined
                   ? `${item.value} ${item.unit || ""}`.trim()
-                  : "Unclear — Ask doctor";
+                  : labels.unclearAskDoctor;
+              const testExplanation =
+                translatedResult?.test_explanations?.[idx] ||
+                (activeLang !== "en" ? item.explanation : null);
 
               return (
                 <div
@@ -355,15 +339,20 @@ export function StructuredFindingsView({
                   <div className="vital-easy-name">{item.name}</div>
                   <div className="vital-easy-value">{valueStr}</div>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
-                    <span className={`badge-reliability ${rangeMeta.cls}`}>
-                      {rangeMeta.text}
+                    <span className={`badge-reliability ${rangeCls}`}>
+                      {rangeText}
                     </span>
                     {item.reference_range?.raw_text && (
                       <span className="mint-pill">
-                        Ref: {item.reference_range.raw_text}
+                        {labels.refLabel} {item.reference_range.raw_text}
                       </span>
                     )}
                   </div>
+                  {testExplanation && (
+                    <p className="finding-row-meta" style={{ marginTop: 8 }}>
+                      {testExplanation}
+                    </p>
+                  )}
                 </div>
               );
             })}
@@ -377,16 +366,29 @@ export function StructuredFindingsView({
           <div className="field-label" style={{ marginBottom: 0 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <Pill size={16} color="var(--terracotta)" />
-              <strong>Your Medicines Schedule ({medicines.length})</strong>
+              <strong>{labels.medicinesScheduleTitle(medicines.length)}</strong>
             </span>
           </div>
 
           {(compact ? medicines.slice(0, 3) : medicines).map((med, idx) => {
             const key = `med-${idx}`;
-            const formLabel = getMedicineFormLabel(med.name || "");
-            const timingFriendly = formatTimingFriendly(med.frequency, med.instructions);
+            const formLabel = getMedicineFormLocalized(med.name || "", activeLang);
+            const medInstructions =
+              translatedResult?.translated_medicine_instructions?.[idx] ?? med.instructions;
+            const timingFriendly = formatTimingLocalized(
+              med.frequency,
+              medInstructions,
+              activeLang
+            );
+            const medCategory =
+              translatedResult?.translated_medicine_categories?.[idx] ?? med.category;
+            const medNotes =
+              (translatedResult?.translated_abbreviation_notes?.[idx]?.length
+                ? translatedResult.translated_abbreviation_notes[idx]
+                : med.abbreviation_notes) || [];
             const medTranslation =
-              translatedResult?.medicine_explanations?.[idx] || null;
+              translatedResult?.medicine_explanations?.[idx] ||
+              (activeLang !== "en" ? med.explanation : null);
 
             return (
               <div
@@ -402,14 +404,14 @@ export function StructuredFindingsView({
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="med-title-row">
                       <strong className="med-large-name">
-                        {med.name || "Medicine Name Unclear — Verify Paper"}
+                        {med.name || labels.medicineNameUnclear}
                       </strong>
                       <span className="mint-pill">{formLabel}</span>
                     </div>
                     {med.generic_composition && (
                       <div className="med-purpose-line">
-                        Used for / Contains: <strong>{med.generic_composition}</strong>
-                        {med.category ? ` (${med.category})` : ""}
+                        {labels.usedForContains} <strong>{med.generic_composition}</strong>
+                        {medCategory ? ` (${medCategory})` : ""}
                       </div>
                     )}
                   </div>
@@ -423,48 +425,48 @@ export function StructuredFindingsView({
                     }`}
                   >
                     {med.agreement === "mismatch"
-                      ? "Check Spelling"
+                      ? labels.agreementBadges.mismatch
                       : med.agreement === "matched"
-                        ? "Matched"
-                        : "Verify"}
+                        ? labels.agreementBadges.matched
+                        : labels.agreementBadges.verify}
                   </span>
                 </div>
 
                 {/* Clear 3-Column Visual Dose Schedule */}
                 <div className="med-schedule-grid">
                   <div className="med-schedule-cell">
-                    <span className="med-cell-label">How Much (Dose)</span>
+                    <span className="med-cell-label">{labels.howMuchDose}</span>
                     <strong className="med-cell-val">
-                      {med.dosage || "Confirm with doctor"}
+                      {med.dosage || labels.confirmWithDoctor}
                     </strong>
                   </div>
                   <div className="med-schedule-cell">
                     <span className="med-cell-label">
-                      <Clock size={12} /> When to Take
+                      <Clock size={12} /> {labels.whenToTake}
                     </span>
                     <strong className="med-cell-val">{timingFriendly}</strong>
                   </div>
                   <div className="med-schedule-cell">
-                    <span className="med-cell-label">How Many Days</span>
+                    <span className="med-cell-label">{labels.howManyDays}</span>
                     <strong className="med-cell-val">
-                      {med.duration || "As advised by doctor"}
+                      {med.duration || labels.asAdvisedByDoctor}
                     </strong>
                   </div>
                 </div>
 
-                {(med.instructions || med.abbreviation_notes?.length > 0 || medTranslation) && (
+                {(medInstructions || medNotes.length > 0 || medTranslation) && (
                   <div className="med-notes-strip">
-                    {med.instructions && (
+                    {medInstructions && (
                       <div>
-                        <strong>Special Note:</strong> {med.instructions}
+                        <strong>{labels.specialNote}</strong> {medInstructions}
                       </div>
                     )}
                     {medTranslation && (
                       <div style={{ marginTop: 3 }}>{medTranslation}</div>
                     )}
-                    {med.abbreviation_notes?.length > 0 && (
+                    {medNotes.length > 0 && (
                       <div className="tag-cloud" style={{ marginTop: 6 }}>
-                        {med.abbreviation_notes.map((note) => (
+                        {medNotes.map((note) => (
                           <span key={note} className="mint-pill">
                             {note}
                           </span>
@@ -476,8 +478,8 @@ export function StructuredFindingsView({
 
                 {med.agreement === "mismatch" && (med.pass1_reading || med.pass2_reading) && (
                   <p className="finding-row-meta" style={{ marginTop: 8 }}>
-                    Unclear handwriting — Pass 1 read:{" "}
-                    <code>{med.pass1_reading || "—"}</code> vs Pass 2 read:{" "}
+                    {labels.unclearHandwritingPrefix}{" "}
+                    <code>{med.pass1_reading || "—"}</code> {labels.vsPass2Read}{" "}
                     <code>{med.pass2_reading || "—"}</code>
                   </p>
                 )}
@@ -489,9 +491,9 @@ export function StructuredFindingsView({
             <div className="selected-lang-chip">
               <CheckCircle2 size={14} />
               <span>
-                Showing first 3 of {medicines.length} medicines. Click{" "}
-                <strong>Full Report &amp; Chat</strong> above to view all{" "}
-                {medicines.length}.
+                {labels.showingFirstPart1(3, medicines.length)}
+                <strong>{labels.fullReportAndChat}</strong>
+                {labels.showingFirstPart2(medicines.length)}
               </span>
             </div>
           )}
@@ -504,7 +506,7 @@ export function StructuredFindingsView({
           <div className="field-label" style={{ marginBottom: 0 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <ImageIcon size={15} color="var(--coral)" />
-              <strong>Visual Diagrams &amp; Redrawn Schematics ({diagrams.length})</strong>
+              <strong>{labels.diagramsTitle(diagrams.length)}</strong>
             </span>
           </div>
 
@@ -537,7 +539,7 @@ export function StructuredFindingsView({
                 <div className="finding-row-head">
                   <strong>{diag.title || diag.diagram_type}</strong>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <span className="mint-pill">Page {diag.page_number}</span>
+                    <span className="mint-pill">{labels.pageBadge(diag.page_number)}</span>
                     {!compact && diag.redrawn_svg && (
                       <button
                         type="button"
@@ -556,7 +558,7 @@ export function StructuredFindingsView({
                 {!compact && diag.redrawn_svg && (
                   <div className="diagram-redraw-card">
                     <div className="diagram-redraw-caption">
-                      AI Redrawn Clarity Sketch (Educational Only)
+                      {labels.aiRedrawnCaption}
                     </div>
                     <div
                       className="diagram-redraw-stage"
@@ -567,7 +569,7 @@ export function StructuredFindingsView({
 
                 {diag.relationships?.length > 0 && (
                   <p className="finding-row-meta" style={{ marginTop: 6 }}>
-                    Connections: {diag.relationships.join(" • ")}
+                    {labels.connectionsLabel} {diag.relationships.join(" • ")}
                   </p>
                 )}
 
@@ -588,7 +590,7 @@ export function StructuredFindingsView({
 
       {!compact && (
         <div className="next-step-box">
-          <strong>Safety &amp; Verification Notice:</strong> {analysis.disclaimer}
+          <strong>{labels.safetyVerificationLabel}</strong> {disclaimerText}
         </div>
       )}
     </div>
@@ -610,11 +612,9 @@ export function DocumentChatPanel({
 
   if (!analysis) return null;
 
-  const quickPrompts = [
-    "Summarize this document in simple words",
-    "Which values or medicines need verification?",
-    "List all visible tests or labels",
-  ];
+  const activeChatLang = normalizeReportLangCode(languageCode || analysis.language || "en");
+  const labels = getReportLabels(activeChatLang);
+  const quickPrompts = labels.quickPrompts;
 
   const handleSend = async (promptText) => {
     const clean = (promptText ?? question).trim();
@@ -656,13 +656,12 @@ export function DocumentChatPanel({
       <div className="card-header-row" style={{ marginBottom: 6 }}>
         <div className="card-title-group">
           <MessageCircle size={20} color="var(--terracotta)" />
-          <h3>Ask Questions About This Document</h3>
+          <h3>{labels.askQuestionsTitle}</h3>
         </div>
-        <span className="mint-pill">Grounded Only • No Diagnosis</span>
+        <span className="mint-pill">{labels.groundedOnlyBadge}</span>
       </div>
       <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
-        Responses are strictly grounded in extracted fields. Requests for
-        medical diagnosis, prescriptions, or dosage changes are automatically refused.
+        {labels.chatSafetySubtext}
       </p>
 
       <div className="doc-chat-chips">
@@ -689,7 +688,7 @@ export function DocumentChatPanel({
               <div>{m.text}</div>
               {m.groundedFields?.length > 0 && (
                 <div style={{ fontSize: 11, opacity: 0.78, marginTop: 6 }}>
-                  Grounded in: {m.groundedFields.join(", ")}
+                  {labels.groundedIn} {m.groundedFields.join(", ")}
                 </div>
               )}
             </div>
@@ -714,10 +713,10 @@ export function DocumentChatPanel({
         <div className="clay-input-row">
           <input
             type="text"
-            placeholder="Ask about a test value, medicine spelling, or unit..."
+            placeholder={labels.chatPlaceholder}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            aria-label="Ask a question about your uploaded medical document"
+            aria-label={labels.askQuestionsTitle}
           />
         </div>
         <button
@@ -728,12 +727,12 @@ export function DocumentChatPanel({
           {isSending ? (
             <>
               <Loader2 size={15} className="spin-icon" />
-              <span>Checking...</span>
+              <span>{labels.checking}</span>
             </>
           ) : (
             <>
               <Send size={15} />
-              <span>Ask</span>
+              <span>{labels.askButton}</span>
             </>
           )}
         </button>

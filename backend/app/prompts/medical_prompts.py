@@ -28,9 +28,14 @@ Preserve original spelling, numbers, symbols, and units.
 """
 
 GROUNDED_TRANSLATION_PROMPT = """
-Translate the summary and plain-language explanations below into {target_language}.
+Translate the medical summary, complaints, advised test labels, abbreviation notes, category descriptions, plain-language explanations, and safety disclaimer below into natural, patient-friendly {target_language} using ONLY the target language's standard script (never mix foreign scripts like Arabic/Urdu letters into Bengali/Hindi prose).
 CRITICAL RULES:
-- Preserve ALL original medicine names, numeric lab values, reference bounds, and clinical units (e.g., mg, g/dL, mIU/L, BD, OD) verbatim in English/original form alongside the translated explanation.
+- Preserve ALL original medicine brand names, generic molecule names (e.g. Rabeprazole, Domperidone, Amoxicillin), numeric lab values, reference bounds, and clinical units/codes (e.g., mg, ml, mL, g/dL, mmHg, /min, mIU/L, BD, OD, STAT, 2-2, TSP) verbatim in original English/Latin script alongside the translated explanation.
+- ALWAYS populate `translated_complaints` by translating and expanding symptom shorthands (e.g. "Abd. pain", "Dyspepsia", "HTN", "DM", "SOB") into plain everyday {target_language} (optionally keeping the short English label in parentheses if helpful, e.g., "পেটে ব্যথা (Abd. pain)").
+- ALWAYS populate `translated_advised_tests` cleanly in plain {target_language} while keeping clinical test acronyms like CBC/LFT/USG recognizable.
+- For `translated_abbreviation_notes` (2D list aligned with medicines), keep the short prescription code before the colon (e.g. `2-2:`, `TSP:`, `BD:`, `STAT:`) intact and translate the explanation after the colon into {target_language}.
+- For `translated_medicine_categories` and `translated_medicine_instructions` (lists aligned with medicines), translate non-null human-readable labels/instructions (e.g., "Gastro / Acid Reflux", "after lunch / dinner") into {target_language} while keeping clinical abbreviations or units (e.g., BD, TSP, mL) verbatim if present; keep null entries as null.
+- Keep output array lengths identical to the input JSON arrays (`test_explanations`, `medicine_explanations`, `diagram_descriptions`, `chief_complaints`, `advised_tests`, `abbreviation_notes`, `medicine_categories`, `medicine_instructions`).
 - Do NOT add diagnoses, medical advice, or dosage changes.
 - Output strictly valid JSON matching the requested schema.
 """

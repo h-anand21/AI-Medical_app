@@ -360,7 +360,11 @@ export function DetailedReportView({
       {analysisResult && (
         <DocumentChatPanel
           analysis={analysisResult}
-          languageCode={effectiveTargetLang}
+          languageCode={
+            translatedResult?.target_language_code ||
+            translatedResult?.target_language ||
+            effectiveTargetLang
+          }
           visionProvider={visionProvider}
         />
       )}

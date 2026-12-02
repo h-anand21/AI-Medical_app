@@ -240,12 +240,27 @@ async def run_document_analysis(
     if target_language.lower() not in ("en", "english"):
         translated = await translate_analysis(result, target_language, provider)
         result.summary = translated.translated_summary
+        if translated.translated_complaints:
+            result.metadata.chief_complaints = translated.translated_complaints
+        if translated.translated_advised_tests:
+            result.metadata.advised_tests = translated.translated_advised_tests
+        if translated.translated_disclaimer:
+            result.disclaimer = translated.translated_disclaimer
         for i, exp in enumerate(translated.test_explanations):
             if i < len(result.tests):
                 result.tests[i].explanation = exp
         for i, exp in enumerate(translated.medicine_explanations):
             if i < len(result.medicines):
                 result.medicines[i].explanation = exp
+        for i, notes in enumerate(translated.translated_abbreviation_notes):
+            if i < len(result.medicines) and notes:
+                result.medicines[i].abbreviation_notes = notes
+        for i, cat in enumerate(translated.translated_medicine_categories):
+            if i < len(result.medicines) and cat:
+                result.medicines[i].category = cat
+        for i, instr in enumerate(translated.translated_medicine_instructions):
+            if i < len(result.medicines) and instr:
+                result.medicines[i].instructions = instr
         for i, desc in enumerate(translated.diagram_descriptions):
             if i < len(result.diagrams):
                 result.diagrams[i].educational_description = desc
