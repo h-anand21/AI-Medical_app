@@ -6,6 +6,47 @@
 
 const DEFAULT_API_BASE = "http://127.0.0.1:8000";
 
+export const DEFAULT_VISION_PROVIDER = "auto";
+
+export const VISION_PROVIDERS = [
+  {
+    id: "auto",
+    code: "01",
+    name: "Auto (Gemini → Cloud Vision)",
+    shortLabel: "Auto Fallback",
+    badge: "Recommended",
+    description:
+      "Uses Google Gemini Vision first and automatically shifts to Cloud Vision API if Gemini hits quota or server busy limits.",
+  },
+  {
+    id: "gemini",
+    code: "02",
+    name: "Google Gemini Vision",
+    shortLabel: "Gemini Vision",
+    badge: "Full Multimodal AI",
+    description:
+      "Reads lab reports, prescriptions, and diagrams with Hindi/Bengali translation and grounded Document Chatbot.",
+  },
+  {
+    id: "cloud_vision",
+    code: "03",
+    name: "Google Cloud Vision API",
+    shortLabel: "Cloud Vision OCR",
+    badge: "OCR + BBox",
+    description:
+      "Extracts printed/handwritten text lines, pixel bounding boxes, and Python lab range checks via vision.googleapis.com.",
+  },
+  {
+    id: "ollama",
+    code: "04",
+    name: "Local Ollama (Qwen3-VL)",
+    shortLabel: "Offline Ollama",
+    badge: "Local Privacy",
+    description:
+      "Runs 100% offline on your own machine or Colab GPU tunnel without sending documents to cloud APIs.",
+  },
+];
+
 export function getApiBaseUrl() {
   const configured = import.meta.env?.VITE_API_URL;
   return (configured || DEFAULT_API_BASE).replace(/\/+$/, "");
@@ -179,27 +220,48 @@ export function inspectDocumentUpload(file, options = {}) {
   return uploadMultipartWithProgress("/api/documents/upload", formData, options);
 }
 
-export function analyzeDocument({ file, documentType, language, onProgress, authToken }) {
+export function analyzeDocument({
+  file,
+  documentType,
+  language,
+  visionProvider,
+  onProgress,
+  authToken,
+}) {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("document_type", documentType || "Medical Report");
   formData.append("language", language || "en");
+  if (visionProvider) {
+    formData.append("vision_provider", visionProvider);
+  }
   return uploadMultipartWithProgress("/api/analyze/auto", formData, {
     onProgress,
     authToken,
   });
 }
 
-export function translateAnalysis(analysis, targetLanguage, authToken) {
+export function translateAnalysis(analysis, targetLanguage, visionProvider, authToken) {
   return requestJson("/api/translate", {
     method: "POST",
-    body: { analysis, target_language: targetLanguage },
+    body: {
+      analysis,
+      target_language: targetLanguage,
+      vision_provider: visionProvider || null,
+    },
     authToken,
     timeoutMs: 45000,
   });
 }
 
-export function askDocumentChat({ analysisId, analysisContext, question, language = "en", authToken }) {
+export function askDocumentChat({
+  analysisId,
+  analysisContext,
+  question,
+  language = "en",
+  visionProvider,
+  authToken,
+}) {
   return requestJson("/api/chat", {
     method: "POST",
     body: {
@@ -207,6 +269,7 @@ export function askDocumentChat({ analysisId, analysisContext, question, languag
       analysis_context: analysisContext,
       question,
       language,
+      vision_provider: visionProvider || null,
     },
     authToken,
     timeoutMs: 45000,

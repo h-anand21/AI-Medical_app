@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import uploadCloud3d from "../assets/3d/upload-cloud-3d.jpg";
+import { VISION_PROVIDERS } from "../services/api";
 import { ProviderErrorCard, StructuredFindingsView } from "./AnalysisFindings";
 import Tilt3DCard from "./Tilt3DCard";
 
@@ -44,10 +45,14 @@ function UploadWorkspace({
   analysisResult = null,
   analysisError = null,
   backendHealth = null,
+  visionProvider = "auto",
   onAnalyze,
   onOpenDetailedReport,
+  onOpenSettings,
 }) {
   const [isDragging, setIsDragging] = useState(false);
+  const activeEngineMeta =
+    VISION_PROVIDERS.find((p) => p.id === visionProvider) || VISION_PROVIDERS[0];
 
   const handleDragOver = (event) => {
     event.preventDefault();
@@ -423,11 +428,28 @@ function UploadWorkspace({
           )}
 
           <p className="preview-disclaimer">
-            {backendHealth
-              ? backendHealth.provider_configured
-                ? `Connected to FastAPI (${backendHealth.vision_provider}: ${backendHealth.vision_model})`
-                : `FastAPI upload validation active • Set Vision AI key/model to enable live extraction`
-              : "Connected to FastAPI Vision AI API (/api/analyze/auto)"}
+            <span>
+              Engine: <strong>{activeEngineMeta.shortLabel}</strong>
+              {backendHealth
+                ? ` • Backend ${
+                    backendHealth.provider_configured ? "Ready" : "Check Settings"
+                  }`
+                : ""}
+            </span>
+            {onOpenSettings && (
+              <>
+                {" "}
+                •{" "}
+                <button
+                  type="button"
+                  className="text-link-btn"
+                  style={{ display: "inline", padding: 0, fontSize: 11.5 }}
+                  onClick={onOpenSettings}
+                >
+                  Switch in Settings
+                </button>
+              </>
+            )}
           </p>
         </div>
       </div>

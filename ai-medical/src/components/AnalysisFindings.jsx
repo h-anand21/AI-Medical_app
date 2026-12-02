@@ -371,7 +371,11 @@ export function StructuredFindingsView({
 /**
  * Interactive grounded Q&A panel backed by POST /api/chat.
  */
-export function DocumentChatPanel({ analysis, languageCode = "en" }) {
+export function DocumentChatPanel({
+  analysis,
+  languageCode = "en",
+  visionProvider = "auto",
+}) {
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState([]);
   const [isSending, setIsSending] = useState(false);
@@ -400,6 +404,7 @@ export function DocumentChatPanel({ analysis, languageCode = "en" }) {
         analysisContext: analysis,
         question: clean,
         language: languageCode,
+        visionProvider,
       });
       setMessages((prev) => [
         ...prev,

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Cpu,
   Download,
   Eye,
   FileText,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import avatar3d from "../assets/3d/avatar-3d.jpg";
 import languages from "../languages";
+import { getApiBaseUrl, VISION_PROVIDERS } from "../services/api";
 import { COLOR_PALETTES, DEFAULT_PALETTE } from "../themes";
 import {
   DocumentChatPanel,
@@ -87,6 +89,7 @@ export function DetailedReportView({
   translatedResult = null,
   isTranslating = false,
   translateError = "",
+  visionProvider = "auto",
   onTranslateLanguage,
   onRetryAnalyze,
   onGoToAnalyze,
@@ -351,6 +354,7 @@ export function DetailedReportView({
         <DocumentChatPanel
           analysis={analysisResult}
           languageCode={effectiveTargetLang}
+          visionProvider={visionProvider}
         />
       )}
     </motion.div>
@@ -707,9 +711,14 @@ export function SettingsProfileView({
   selectedLanguage,
   palette,
   onSelectPalette,
+  visionProvider = "auto",
+  onSelectVisionProvider,
+  backendHealth = null,
 }) {
   const activePaletteMeta =
     COLOR_PALETTES.find((p) => p.id === palette) || COLOR_PALETTES[0];
+  const activeEngineMeta =
+    VISION_PROVIDERS.find((p) => p.id === visionProvider) || VISION_PROVIDERS[0];
 
   return (
     <motion.div
@@ -735,7 +744,8 @@ export function SettingsProfileView({
           <div>
             <h2>Alex Carter — Settings</h2>
             <p>
-              Active Theme: <strong>{activePaletteMeta.name}</strong> (
+              AI Engine: <strong>{activeEngineMeta.shortLabel}</strong> • Theme:{" "}
+              <strong>{activePaletteMeta.name}</strong> (
               {theme === "light" ? "Light Mode" : "Dark Mode"}) • Language:{" "}
               {selectedLanguage?.name}
             </p>
@@ -754,6 +764,93 @@ export function SettingsProfileView({
             <span>Reset to Default</span>
           </motion.button>
         )}
+      </div>
+
+      {/* Vision AI / Cloud Vision Engine Switcher */}
+      <div className="clay-card report-panel">
+        <div className="card-header-row" style={{ marginBottom: 14 }}>
+          <div className="card-title-group">
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 12,
+                background: "var(--surface-soft)",
+                color: "var(--terracotta)",
+                display: "grid",
+                placeItems: "center",
+              }}
+            >
+              <Cpu size={19} />
+            </div>
+            <div>
+              <h3>AI Vision Engine Switcher (Gemini ↔ Cloud Vision)</h3>
+              <p style={{ fontSize: 12.5, color: "var(--text-muted)" }}>
+                Choose whether uploads use Google Gemini Vision, Google Cloud
+                Vision API, Local Ollama, or automatic fallback when quota limits hit.
+              </p>
+            </div>
+          </div>
+
+          <span className="mint-pill">{activeEngineMeta.shortLabel}</span>
+        </div>
+
+        <div className="palette-grid-settings">
+          {VISION_PROVIDERS.map((engine) => {
+            const isSelected = visionProvider === engine.id;
+            const isReady = backendHealth?.available_providers
+              ? Boolean(backendHealth.available_providers[engine.id])
+              : null;
+
+            return (
+              <motion.button
+                key={engine.id}
+                type="button"
+                className={`palette-theme-card ${
+                  isSelected ? "is-selected" : ""
+                }`}
+                onClick={() => onSelectVisionProvider?.(engine.id)}
+                whileHover={{ y: -3, scale: 1.01 }}
+                whileTap={{ scale: 0.97 }}
+                aria-pressed={isSelected}
+              >
+                <div className="palette-card-top">
+                  <span className="palette-code-num">{engine.code}</span>
+                  <div className="palette-badges-row">
+                    <span
+                      className={
+                        isSelected
+                          ? "mint-pill"
+                          : isReady === false
+                            ? "palette-rec-pill"
+                            : "mint-pill"
+                      }
+                    >
+                      {isReady === null
+                        ? engine.badge
+                        : isReady
+                          ? "Ready"
+                          : "Setup Needed"}
+                    </span>
+                    {isSelected && (
+                      <motion.span
+                        className="palette-active-check"
+                        initial={{ scale: 0 }}
+                        animate={{ scale: 1 }}
+                        transition={{ type: "spring", stiffness: 420, damping: 20 }}
+                      >
+                        <Check size={12} strokeWidth={3} />
+                      </motion.span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="palette-card-title">{engine.name}</div>
+                <div className="palette-card-desc">{engine.description}</div>
+              </motion.button>
+            );
+          })}
+        </div>
       </div>
 
       {/* 13 Color Theme Palettes Picker */}
@@ -878,9 +975,11 @@ export function SettingsProfileView({
             </h3>
           </div>
           <p style={{ fontSize: 13.5, color: "var(--text-secondary)" }}>
-            The React frontend is configured for future POST uploads to{" "}
-            <code>http://localhost:8000/analyze</code> without altering any UI
-            components.
+            Connected API: <code>{getApiBaseUrl()}</code> • Selected Engine:{" "}
+            <strong>{activeEngineMeta.name}</strong>
+            {backendHealth
+              ? ` • Backend Default: ${backendHealth.vision_provider} (${backendHealth.vision_model})`
+              : " • Start uvicorn on port 8000 if offline."}
           </p>
         </Tilt3DCard>
       </div>

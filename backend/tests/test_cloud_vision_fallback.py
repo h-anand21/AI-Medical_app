@@ -138,7 +138,13 @@ def test_ocr_grounded_chat_returns_matching_fields() -> None:
         requested_document_type="Medical Report",
         language="en",
         page_count=1,
-        quality_summary=QualityMetrics(status="clear", blur_score=500.0, brightness=210.0),
+        quality_summary=QualityMetrics(
+            status="clear",
+            blur_score=500.0,
+            brightness=210.0,
+            width=900,
+            height=680,
+        ),
         tests=[
             ValidatedTestItem(
                 name="Hemoglobin",

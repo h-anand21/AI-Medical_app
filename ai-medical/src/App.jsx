@@ -39,11 +39,13 @@ import {
 } from "./components/SubPages";
 import {
   analyzeDocument,
+  DEFAULT_VISION_PROVIDER,
   deleteDocumentRecord,
   fetchHealth,
   fetchHistory,
   fetchResultById,
   translateAnalysis,
+  VISION_PROVIDERS,
 } from "./services/api";
 import "./App.css";
 
@@ -139,6 +141,17 @@ function getStoredSidebarFold() {
   }
 }
 
+function getStoredVisionProvider() {
+  try {
+    const saved = window.localStorage.getItem("ai-medical-vision-provider");
+    return saved && VISION_PROVIDERS.some((p) => p.id === saved)
+      ? saved
+      : DEFAULT_VISION_PROVIDER;
+  } catch {
+    return DEFAULT_VISION_PROVIDER;
+  }
+}
+
 function App() {
   // =========================
   // UI THEME, SIDEBAR FOLD & NAVIGATION STATE
@@ -147,6 +160,7 @@ function App() {
   const [theme, setTheme] = useState(getStoredTheme);
   const [palette, setPalette] = useState(getStoredPalette);
   const [isSidebarFolded, setIsSidebarFolded] = useState(getStoredSidebarFold);
+  const [visionProvider, setVisionProvider] = useState(getStoredVisionProvider);
   const [activePage, setActivePage] = useState("dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sessionHistory, setSessionHistory] = useState([]);
@@ -182,6 +196,14 @@ function App() {
       // Ignore storage failures
     }
   }, [isSidebarFolded]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("ai-medical-vision-provider", visionProvider);
+    } catch {
+      // Ignore storage failures
+    }
+  }, [visionProvider]);
 
   // =========================
   // CORE DOCUMENT & LANGUAGE STATE
@@ -413,6 +435,7 @@ function App() {
         file,
         documentType,
         language,
+        visionProvider,
         onProgress: (pct) => setUploadProgress(pct),
       });
 
@@ -449,7 +472,11 @@ function App() {
     setIsTranslating(true);
     setTranslateError("");
     try {
-      const res = await translateAnalysis(analysisResult, targetCode);
+      const res = await translateAnalysis(
+        analysisResult,
+        targetCode,
+        visionProvider
+      );
       setTranslatedResult(res);
     } catch (err) {
       setTranslateError(err.message || "Translation failed.");
@@ -542,8 +569,10 @@ function App() {
     analysisResult,
     analysisError,
     backendHealth,
+    visionProvider,
     onAnalyze: handleAnalyze,
     onOpenDetailedReport: () => setActivePage("report"),
+    onOpenSettings: () => setActivePage("settings"),
   };
 
   return (
@@ -974,6 +1003,7 @@ function App() {
                   translatedResult={translatedResult}
                   isTranslating={isTranslating}
                   translateError={translateError}
+                  visionProvider={visionProvider}
                   onTranslateLanguage={handleTranslateLanguage}
                   onRetryAnalyze={handleAnalyze}
                   onGoToAnalyze={() => setActivePage("analyze")}
@@ -1012,6 +1042,9 @@ function App() {
                   selectedLanguage={selectedLanguage}
                   palette={palette}
                   onSelectPalette={setPalette}
+                  visionProvider={visionProvider}
+                  onSelectVisionProvider={setVisionProvider}
+                  backendHealth={backendHealth}
                 />
               )}
             </AnimatePresence>
