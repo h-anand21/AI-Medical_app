@@ -1,0 +1,142 @@
+"""FastAPI integration tests covering upload preprocessing, auth isolation, VLM flow, and errors."""
+
+from fastapi.testclient import TestClient
+
+from app.api.routes_analyze import resolve_vision_provider
+from app.core.config import Settings, get_settings
+from app.core.security import AuthenticatedUser, get_current_user
+from app.main import app
+from tests.conftest import MockVisionProvider, make_synthetic_pdf, make_synthetic_report_png
+
+
+def test_health_endpoint():
+    client = TestClient(app)
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "healthy"
+    assert body["traditional_ocr_used"] is False
+
+
+def test_upload_inspects_multipage_pdf_and_returns_quality():
+    client = TestClient(app)
+    pdf_bytes = make_synthetic_pdf(page_count=2)
+    resp = client.post(
+        "/api/documents/upload",
+        files={"file": ("sample_lab.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["page_count"] == 2
+    assert len(data["pages"]) == 2
+    assert data["detected_mime"] == "application/pdf"
+
+
+def test_analyze_returns_503_honestly_when_api_key_missing():
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        vision_provider="gemini",
+        gemini_api_key="",
+        allow_demo_guest=True,
+    )
+    try:
+        client = TestClient(app)
+        png = make_synthetic_report_png()
+        resp = client.post(
+            "/api/analyze/auto",
+            files={"file": ("report.png", png, "image/png")},
+            data={"document_type": "Medical Report", "language": "en"},
+        )
+        assert resp.status_code == 503
+        assert resp.json()["detail"]["error"] == "vision_provider_not_configured"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_full_mocked_pipeline_translation_chat_and_ownership_isolation():
+    current_user = {"id": "user-alpha"}
+
+    app.dependency_overrides[resolve_vision_provider] = lambda: MockVisionProvider()
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        user_id=current_user["id"],
+        email="alpha@example.com",
+        is_guest=False,
+    )
+    try:
+        client = TestClient(app)
+        png = make_synthetic_report_png()
+
+        # 1. Analyze synthetic document
+        analyze_resp = client.post(
+            "/api/analyze/auto",
+            files={"file": ("synthetic_report.png", png, "image/png")},
+            data={"document_type": "Medical Report", "language": "en"},
+        )
+        assert analyze_resp.status_code == 200
+        analysis = analyze_resp.json()
+        analysis_id = analysis["analysis_id"]
+        assert analysis["tests"][0]["range_status"] == "below_report_range"
+        assert analysis["medicines"][0]["agreement"] == "matched"
+        assert len(analysis["diagrams"]) == 1
+
+        # 2. Translate validated output to Hindi
+        tr_resp = client.post(
+            "/api/translate",
+            json={"analysis": analysis, "target_language": "hi"},
+        )
+        assert tr_resp.status_code == 200
+        assert tr_resp.json()["target_language"] == "Hindi"
+
+        # 3. Document chatbot blocks diagnosis question, answers grounded question
+        unsafe_chat = client.post(
+            "/api/chat",
+            json={
+                "analysis_context": analysis,
+                "question": "Please diagnose what disease do I have?",
+                "language": "en",
+            },
+        )
+        assert unsafe_chat.status_code == 200
+        assert unsafe_chat.json()["blocked_reason"] == "clinical_safety_guardrail"
+
+        safe_chat = client.post(
+            "/api/chat",
+            json={
+                "analysis_context": analysis,
+                "question": "What is my Hemoglobin value?",
+                "language": "en",
+            },
+        )
+        assert safe_chat.status_code == 200
+        assert "9.8" in safe_chat.json()["answer"]
+
+        # 4. Ownership isolation check: user-beta cannot view or delete user-alpha's record
+        current_user["id"] = "user-beta"
+        forbidden_get = client.get(f"/api/results/{analysis_id}")
+        assert forbidden_get.status_code == 404
+
+        forbidden_del = client.delete(f"/api/documents/{analysis_id}")
+        assert forbidden_del.status_code == 404
+
+        # 5. Owner can fetch & delete cleanly
+        current_user["id"] = "user-alpha"
+        ok_del = client.delete(f"/api/documents/{analysis_id}")
+        assert ok_del.status_code == 200
+        assert ok_del.json()["deleted"] is True
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_cors_preflight_allows_local_dev_ports_and_private_network():
+    client = TestClient(app)
+    resp = client.options(
+        "/api/analyze/auto",
+        headers={
+            "Origin": "http://localhost:5174",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,x-requested-with",
+            "Access-Control-Request-Private-Network": "true",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == "http://localhost:5174"
+    assert resp.headers.get("access-control-allow-private-network") == "true"

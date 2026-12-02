@@ -1,0 +1,70 @@
+"""Application configuration loaded cleanly from environment variables."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Typed runtime settings for the AI Medical backend."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "AI Medical Assistant API"
+    app_version: str = "1.0.0"
+    environment: Literal["development", "staging", "production"] = "development"
+
+    frontend_url: str = "http://localhost:5173"
+    cors_extra_origins: str = "http://127.0.0.1:5173"
+
+    # Provider-independent Vision AI configuration
+    vision_provider: Literal["auto", "gemini", "cloud_vision", "ollama"] = "auto"
+    gemini_api_key: str = ""
+    cloud_vision_api_key: str = ""
+    vision_model: str = "gemini-3.5-flash-lite"
+
+    # Local Ollama Qwen3-VL configuration
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen3-vl:4b"
+
+    # File upload & preprocessing limits
+    max_file_size_mb: int = 10
+    max_pdf_pages: int = 10
+    max_image_dimension: int = 8000
+    vision_timeout_seconds: int = 60
+    rate_limit_per_minute: int = 30
+
+    # Safety & Auth controls
+    synthetic_demo_mode: bool = True
+    allow_demo_guest: bool = True
+
+    # Optional Supabase / Postgres / Redis integration
+    supabase_url: str = ""
+    supabase_anon_key: str = ""
+    supabase_service_role_key: str = ""
+    supabase_jwt_secret: str = ""
+    supabase_storage_bucket: str = "medical-documents"
+    database_url: str = ""
+    redis_url: str = ""
+
+    @property
+    def max_file_size_bytes(self) -> int:
+        """Maximum allowed upload payload in bytes."""
+        return self.max_file_size_mb * 1024 * 1024
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        """Deduplicated CORS origins list."""
+        raw = [self.frontend_url, *self.cors_extra_origins.split(",")]
+        return list(dict.fromkeys(origin.strip() for origin in raw if origin.strip()))
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Cached settings singleton."""
+    return Settings()

@@ -1,0 +1,156 @@
+"""Multimodal document analysis routes sharing one unified validation/pipeline helper."""
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+
+from app.core.config import Settings, get_settings
+from app.core.security import AuthenticatedUser, get_current_user, limiter
+from app.schemas.analysis import AnalysisResultResponse
+from app.services.analysis_pipeline import run_document_analysis
+from app.services.upload_validator import validate_upload_bytes
+from app.services.vision_adapter import (
+    BaseVisionProvider,
+    ProviderExecutionError,
+    ProviderNotConfiguredError,
+    get_vision_provider,
+)
+
+router = APIRouter(tags=["Analyze"])
+
+
+def resolve_vision_provider(settings: Settings = Depends(get_settings)) -> BaseVisionProvider:
+    """FastAPI dependency allowing clean test overrides of the AI provider."""
+    return get_vision_provider(settings)
+
+
+def _select_provider(
+    default_provider: BaseVisionProvider,
+    settings: Settings,
+    requested_provider: str | None,
+) -> BaseVisionProvider:
+    """Respect test mock overrides while allowing UI provider switching at runtime."""
+    if default_provider.provider_name == "mock":
+        return default_provider
+    if requested_provider:
+        return get_vision_provider(settings, override=requested_provider)
+    return default_provider
+
+
+async def _execute_analysis(
+    file: UploadFile,
+    document_type: str,
+    language: str,
+    user: AuthenticatedUser,
+    settings: Settings,
+    provider: BaseVisionProvider,
+    vision_provider: str | None = None,
+) -> AnalysisResultResponse:
+    active_provider = _select_provider(provider, settings, vision_provider)
+    raw_bytes = await file.read()
+    validated = validate_upload_bytes(
+        data=raw_bytes,
+        filename=file.filename,
+        declared_mime=file.content_type,
+        settings=settings,
+    )
+
+    try:
+        return await run_document_analysis(
+            upload=validated,
+            requested_document_type=document_type,
+            target_language=language,
+            user_id=user.user_id,
+            settings=settings,
+            provider=active_provider,
+        )
+    except ProviderNotConfiguredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": "vision_provider_not_configured",
+                "message": str(exc),
+                "validated_document": {
+                    "document_id": validated.document_id,
+                    "filename": validated.filename,
+                    "detected_mime": validated.detected_mime,
+                    "page_count": validated.page_count,
+                },
+            },
+        ) from exc
+    except ProviderExecutionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "error": "vision_provider_error",
+                "message": str(exc),
+            },
+        ) from exc
+
+
+@router.post("/api/analyze/auto", response_model=AnalysisResultResponse)
+@router.post("/analyze", response_model=AnalysisResultResponse, include_in_schema=False)
+@limiter.limit("30/minute")
+async def analyze_auto(
+    request: Request,  # noqa: ARG001 - required by SlowAPI limiter
+    file: UploadFile = File(...),
+    document_type: str = Form("Medical Report"),
+    language: str = Form("en"),
+    vision_provider: str | None = Form(None),
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    provider: BaseVisionProvider = Depends(resolve_vision_provider),
+) -> AnalysisResultResponse:
+    """Auto-classify and analyze a medical report, prescription, or diagram."""
+    return await _execute_analysis(
+        file, document_type, language, user, settings, provider, vision_provider
+    )
+
+
+@router.post("/api/analyze/report", response_model=AnalysisResultResponse)
+@limiter.limit("30/minute")
+async def analyze_report(
+    request: Request,  # noqa: ARG001
+    file: UploadFile = File(...),
+    language: str = Form("en"),
+    vision_provider: str | None = Form(None),
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    provider: BaseVisionProvider = Depends(resolve_vision_provider),
+) -> AnalysisResultResponse:
+    """Analyze a printed medical/lab report."""
+    return await _execute_analysis(
+        file, "Medical Report", language, user, settings, provider, vision_provider
+    )
+
+
+@router.post("/api/analyze/prescription", response_model=AnalysisResultResponse)
+@limiter.limit("30/minute")
+async def analyze_prescription(
+    request: Request,  # noqa: ARG001
+    file: UploadFile = File(...),
+    language: str = Form("en"),
+    vision_provider: str | None = Form(None),
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    provider: BaseVisionProvider = Depends(resolve_vision_provider),
+) -> AnalysisResultResponse:
+    """Analyze a handwritten prescription with two-pass verification."""
+    return await _execute_analysis(
+        file, "Prescription", language, user, settings, provider, vision_provider
+    )
+
+
+@router.post("/api/analyze/diagram", response_model=AnalysisResultResponse)
+@limiter.limit("30/minute")
+async def analyze_diagram(
+    request: Request,  # noqa: ARG001
+    file: UploadFile = File(...),
+    language: str = Form("en"),
+    vision_provider: str | None = Form(None),
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    provider: BaseVisionProvider = Depends(resolve_vision_provider),
+) -> AnalysisResultResponse:
+    """Analyze medical diagrams, labels, arrows, and annotations."""
+    return await _execute_analysis(
+        file, "Diagram", language, user, settings, provider, vision_provider
+    )

@@ -1,31 +1,280 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, MotionConfig, motion, useScroll, useSpring } from "framer-motion";
+import {
+  ArrowRight,
+  BarChart3,
+  ChevronRight,
+  FileSearch,
+  FolderKanban,
+  LayoutDashboard,
+  ShieldAlert,
+} from "lucide-react";
 import languages from "./languages";
+import {
+  COLOR_PALETTES,
+  DEFAULT_PALETTE,
+  DEFAULT_THEME,
+  applyPaletteToDocument,
+} from "./themes";
+import Sidebar from "./components/Sidebar";
+import TopHeader from "./components/TopHeader";
+import HeroAnalysisRow from "./components/HeroAnalysisRow";
+import UploadWorkspace from "./components/UploadWorkspace";
+import Tilt3DCard from "./components/Tilt3DCard";
+import {
+  ClayBriefcase3D,
+  ClayBulb3D,
+  ClayChart3D,
+  ClayDoc3D,
+  ClayShield3D,
+  ClaySparkle3D,
+  ClayTarget3D,
+} from "./components/Clay3DIcons";
+import {
+  DetailedReportView,
+  GuidesView,
+  LibraryView,
+  SafetyHelpView,
+  SettingsProfileView,
+} from "./components/SubPages";
+import {
+  analyzeDocument,
+  deleteDocumentRecord,
+  fetchHealth,
+  fetchHistory,
+  fetchResultById,
+  translateAnalysis,
+} from "./services/api";
 import "./App.css";
+
+const ALLOWED_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+];
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
+
+const FEATURE_HIGHLIGHTS = [
+  {
+    title: "Medical Safety",
+    desc: "Zero-diagnosis informational clarity",
+    icon: <ClayShield3D size={30} />,
+  },
+  {
+    title: "Visual Analysis",
+    desc: "Reads reports & prescriptions",
+    icon: <ClayChart3D size={30} />,
+  },
+  {
+    title: "Simple Language",
+    desc: "50+ Indian & global languages",
+    icon: <ClayBulb3D size={30} />,
+  },
+  {
+    title: "Validation Check",
+    desc: "Checks extracted terminology",
+    icon: <ClayTarget3D size={30} />,
+  },
+  {
+    title: "PDF & Image Support",
+    desc: "JPG, PNG, WEBP & PDF up to 10 MB",
+    icon: <ClayDoc3D size={30} />,
+  },
+];
+
+const HOW_IT_WORKS = [
+  {
+    step: "01",
+    title: "Upload",
+    desc: "Upload your medical report or prescription.",
+    icon: <ClayDoc3D size={30} />,
+  },
+  {
+    step: "02",
+    title: "Vision AI",
+    desc: "Analyze the visual content of the document.",
+    icon: <ClaySparkle3D size={28} />,
+  },
+  {
+    step: "03",
+    title: "Validation",
+    desc: "Check extracted values and information.",
+    icon: <ClayChart3D size={30} />,
+  },
+  {
+    step: "04",
+    title: "Explanation",
+    desc: "Explain accepted information clearly.",
+    icon: <ClayTarget3D size={30} />,
+  },
+];
+
+function getStoredTheme() {
+  try {
+    const saved = window.localStorage.getItem("ai-medical-theme");
+    return saved === "dark" || saved === "light" ? saved : DEFAULT_THEME;
+  } catch {
+    return DEFAULT_THEME;
+  }
+}
+
+function getStoredPalette() {
+  try {
+    const saved = window.localStorage.getItem("ai-medical-color-palette");
+    return saved && COLOR_PALETTES.some((p) => p.id === saved)
+      ? saved
+      : DEFAULT_PALETTE;
+  } catch {
+    return DEFAULT_PALETTE;
+  }
+}
+
+function getStoredSidebarFold() {
+  try {
+    return window.localStorage.getItem("ai-medical-sidebar-folded") === "true";
+  } catch {
+    return false;
+  }
+}
 
 function App() {
   // =========================
-  // STATE
+  // UI THEME, SIDEBAR FOLD & NAVIGATION STATE
+  // =========================
+
+  const [theme, setTheme] = useState(getStoredTheme);
+  const [palette, setPalette] = useState(getStoredPalette);
+  const [isSidebarFolded, setIsSidebarFolded] = useState(getStoredSidebarFold);
+  const [activePage, setActivePage] = useState("dashboard");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sessionHistory, setSessionHistory] = useState([]);
+
+  const uploadSectionRef = useRef(null);
+  const howItWorksRef = useRef(null);
+
+  const { scrollYProgress } = useScroll();
+  const scaleX = useSpring(scrollYProgress, {
+    stiffness: 220,
+    damping: 30,
+    restDelta: 0.001,
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    applyPaletteToDocument(palette, theme);
+    try {
+      window.localStorage.setItem("ai-medical-theme", theme);
+      window.localStorage.setItem("ai-medical-color-palette", palette);
+    } catch {
+      // Ignore storage failures
+    }
+  }, [theme, palette]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        "ai-medical-sidebar-folded",
+        String(isSidebarFolded)
+      );
+    } catch {
+      // Ignore storage failures
+    }
+  }, [isSidebarFolded]);
+
+  // =========================
+  // CORE DOCUMENT & LANGUAGE STATE
   // =========================
 
   const [file, setFile] = useState(null);
 
-  const [documentType, setDocumentType] =
-    useState("Medical Report");
+  const [documentType, setDocumentType] = useState("Medical Report");
 
   // Actual selected language
   const [language, setLanguage] = useState("en");
 
   // Search text only
-  const [languageSearch, setLanguageSearch] =
-    useState("");
+  const [languageSearch, setLanguageSearch] = useState("");
 
   const [message, setMessage] = useState("");
 
-  const [isAnalyzing, setIsAnalyzing] =
-    useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
 
-  const [analysisStarted, setAnalysisStarted] =
-    useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+
+  const [analysisStarted, setAnalysisStarted] = useState(false);
+
+  const [analysisResult, setAnalysisResult] = useState(null);
+
+  const [analysisError, setAnalysisError] = useState(null);
+
+  const [backendHealth, setBackendHealth] = useState(null);
+
+  const [translatedResult, setTranslatedResult] = useState(null);
+
+  const [isTranslating, setIsTranslating] = useState(false);
+
+  const [translateError, setTranslateError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchHealth()
+      .then((health) => {
+        if (!cancelled) setBackendHealth(health);
+      })
+      .catch(() => {
+        if (!cancelled) setBackendHealth(null);
+      });
+
+    fetchHistory()
+      .then((items) => {
+        if (!cancelled && Array.isArray(items) && items.length > 0) {
+          setSessionHistory(
+            items.map((item) => ({
+              id: item.analysis_id,
+              fileName: item.filename,
+              documentType: item.document_type,
+              languageLabel: item.language,
+              time: item.created_at
+                ? new Date(item.created_at).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "Saved",
+              summary: item.summary,
+              fromBackend: true,
+            }))
+          );
+        }
+      })
+      .catch(() => {
+        // Backend optional until started locally
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // =========================
+  // SAFE IMAGE PREVIEW URL
+  // =========================
+
+  const imagePreviewUrl = useMemo(() => {
+    if (!file || !file.type.startsWith("image/")) {
+      return null;
+    }
+    return URL.createObjectURL(file);
+  }, [file]);
+
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl) {
+        URL.revokeObjectURL(imagePreviewUrl);
+      }
+    };
+  }, [imagePreviewUrl]);
 
   // =========================
   // FILTER LANGUAGES
@@ -47,14 +296,9 @@ function App() {
     });
 
     // Always keep the currently selected language inside the dropdown.
-    const selected = languages.find(
-      (item) => item.code === language
-    );
+    const selected = languages.find((item) => item.code === language);
 
-    if (
-      selected &&
-      !filtered.some((item) => item.code === selected.code)
-    ) {
+    if (selected && !filtered.some((item) => item.code === selected.code)) {
       return [selected, ...filtered];
     }
 
@@ -65,63 +309,45 @@ function App() {
   // SELECTED LANGUAGE
   // =========================
 
-  const selectedLanguage = languages.find(
-    (item) => item.code === language
-  );
+  const selectedLanguage = languages.find((item) => item.code === language);
 
   // =========================
   // FILE UPLOAD
   // =========================
 
-  const handleFileChange = (event) => {
-    const selectedFile =
-      event.target.files[0];
-
+  const validateAndSelectFile = (selectedFile) => {
     setMessage("");
     setAnalysisStarted(false);
+    setAnalysisResult(null);
+    setAnalysisError(null);
+    setTranslatedResult(null);
+    setTranslateError("");
+    setUploadProgress(0);
 
     if (!selectedFile) {
       setFile(null);
       return;
     }
 
-    const allowedTypes = [
-      "image/jpeg",
-      "image/png",
-      "image/webp",
-      "application/pdf",
-    ];
-
-    const maxSize =
-      10 * 1024 * 1024; // 10 MB
-
     // File type validation
-    if (
-      !allowedTypes.includes(
-        selectedFile.type
-      )
-    ) {
+    if (!ALLOWED_TYPES.includes(selectedFile.type)) {
       setFile(null);
-
-      setMessage(
-        "Please upload JPG, PNG, WEBP or PDF."
-      );
-
+      setMessage("Please upload JPG, PNG, WEBP or PDF.");
       return;
     }
 
     // File size validation
-    if (selectedFile.size > maxSize) {
+    if (selectedFile.size > MAX_FILE_SIZE) {
       setFile(null);
-
-      setMessage(
-        "File size must be less than 10 MB."
-      );
-
+      setMessage("File size must be less than 10 MB.");
       return;
     }
 
     setFile(selectedFile);
+  };
+
+  const handleFileChange = (event) => {
+    validateAndSelectFile(event.target.files?.[0] || null);
   };
 
   // =========================
@@ -132,6 +358,11 @@ function App() {
     setFile(null);
     setMessage("");
     setAnalysisStarted(false);
+    setAnalysisResult(null);
+    setAnalysisError(null);
+    setTranslatedResult(null);
+    setTranslateError("");
+    setUploadProgress(0);
   };
 
   // =========================
@@ -139,8 +370,7 @@ function App() {
   // =========================
 
   const handleLanguageChange = (event) => {
-    const selectedCode =
-      event.target.value;
+    const selectedCode = event.target.value;
 
     // Update actual selected language
     setLanguage(selectedCode);
@@ -166,635 +396,659 @@ function App() {
 
   const handleAnalyze = async () => {
     if (!file) {
-      setMessage(
-        "Please upload a medical document first."
-      );
-
+      setMessage("Please upload a medical document first.");
       return;
     }
 
     setMessage("");
+    setAnalysisError(null);
+    setTranslatedResult(null);
+    setTranslateError("");
+    setUploadProgress(0);
     setIsAnalyzing(true);
     setAnalysisStarted(false);
 
-    /*
-      ==========================================
-      FUTURE FASTAPI CONNECTION
-      ==========================================
+    try {
+      const result = await analyzeDocument({
+        file,
+        documentType,
+        language,
+        onProgress: (pct) => setUploadProgress(pct),
+      });
 
-      Later we will replace the demo code below
-      with the real backend request.
-
-      const formData = new FormData();
-
-      formData.append("file", file);
-
-      formData.append(
-        "document_type",
-        documentType
-      );
-
-      formData.append(
-        "language",
-        language
-      );
-
-      const response = await fetch(
-        "http://localhost:8000/analyze",
-        {
-          method: "POST",
-          body: formData
-        }
-      );
-
-      const result = await response.json();
-
-      ==========================================
-    */
-
-    // Temporary demonstration
-    setTimeout(() => {
-      setIsAnalyzing(false);
+      setAnalysisResult(result);
       setAnalysisStarted(true);
-    }, 1500);
+      setSessionHistory((prev) => [
+        {
+          id: result.analysis_id || `${Date.now()}-${file.name}`,
+          fileName: file.name,
+          documentType: result.document_type || documentType,
+          languageLabel: selectedLanguage?.name || language,
+          time: "Just now",
+          summary: result.summary,
+          fromBackend: true,
+        },
+        ...prev.filter((item) => item.id !== result.analysis_id),
+      ]);
+    } catch (err) {
+      setAnalysisResult(null);
+      setAnalysisStarted(false);
+      setAnalysisError({
+        status: err.status || 0,
+        code: err.code || "api_error",
+        message: err.message || "Analysis request failed.",
+        validatedDocument: err.validatedDocument || null,
+      });
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
-  // =========================
-  // JSX
-  // =========================
+  const handleTranslateLanguage = async (targetCode) => {
+    if (!analysisResult) return;
+    setIsTranslating(true);
+    setTranslateError("");
+    try {
+      const res = await translateAnalysis(analysisResult, targetCode);
+      setTranslatedResult(res);
+    } catch (err) {
+      setTranslateError(err.message || "Translation failed.");
+    } finally {
+      setIsTranslating(false);
+    }
+  };
+
+  const handleOpenHistoryItem = async (analysisId) => {
+    try {
+      const record = await fetchResultById(analysisId);
+      setAnalysisResult(record);
+      setAnalysisStarted(true);
+      setAnalysisError(null);
+      setTranslatedResult(null);
+      setActivePage("report");
+    } catch (err) {
+      setMessage(err.message || "Could not load saved analysis.");
+    }
+  };
+
+  const handleDeleteHistoryItem = async (analysisId, fromBackend) => {
+    if (fromBackend) {
+      try {
+        await deleteDocumentRecord(analysisId);
+      } catch {
+        // Still remove stale item cleanly if not found
+      }
+    }
+    setSessionHistory((prev) => prev.filter((item) => item.id !== analysisId));
+    if (analysisResult?.analysis_id === analysisId) {
+      setAnalysisResult(null);
+      setAnalysisStarted(false);
+    }
+  };
+
+  const jumpToUpload = () => {
+    if (activePage !== "dashboard" && activePage !== "analyze") {
+      setActivePage("dashboard");
+      setTimeout(() => {
+        uploadSectionRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }, 120);
+      return;
+    }
+    uploadSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  };
+
+  const jumpToHowItWorks = () => {
+    if (activePage !== "dashboard") {
+      setActivePage("dashboard");
+      setTimeout(() => {
+        howItWorksRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }, 120);
+      return;
+    }
+    howItWorksRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+  };
+
+  const uploadProps = {
+    file,
+    imagePreviewUrl,
+    documentType,
+    onSelectDocumentType: setDocumentType,
+    language,
+    languageSearch,
+    onLanguageSearchChange: setLanguageSearch,
+    onClearLanguageSearch: clearLanguageSearch,
+    filteredLanguages,
+    selectedLanguage,
+    onLanguageChange: handleLanguageChange,
+    onFileInputChange: handleFileChange,
+    onFileDrop: validateAndSelectFile,
+    onRemoveFile: removeFile,
+    message,
+    isAnalyzing,
+    uploadProgress,
+    analysisStarted,
+    analysisResult,
+    analysisError,
+    backendHealth,
+    onAnalyze: handleAnalyze,
+    onOpenDetailedReport: () => setActivePage("report"),
+  };
 
   return (
-    <div className="app">
-
-      {/* ================= HEADER ================= */}
-
-      <header className="header">
-
-        <div className="logo" aria-label="AI Medical logo">
-          <svg
-            className="logo-mark"
-            viewBox="0 0 64 64"
-            role="img"
-            aria-hidden="true"
-          >
-            <defs>
-              <linearGradient
-                id="logoGradient"
-                x1="8"
-                y1="8"
-                x2="56"
-                y2="56"
-                gradientUnits="userSpaceOnUse"
-              >
-                <stop stopColor="#dffaff" />
-                <stop offset="1" stopColor="#67e8f9" />
-              </linearGradient>
-            </defs>
-            <circle className="logo-orbit" cx="32" cy="32" r="24" />
-            <path
-              className="logo-heart"
-              d="M32 47.5S15.5 37.6 15.5 25.4A8.4 8.4 0 0 1 32 22.2a8.4 8.4 0 0 1 16.5 3.2C48.5 37.6 32 47.5 32 47.5Z"
-            />
-            <path
-              className="logo-pulse"
-              d="M16 31.5h7.2l3.1-6.2 5.2 13.4 3.5-7.2H48"
-            />
-            <path
-              className="logo-cross"
-              d="M32 14v8M28 18h8"
-            />
-          </svg>
-        </div>
-
-        <div>
-          <h1>
-            AI Medical
-          </h1>
-
-          <p>
-            Medical Report & Prescription
-            Understanding System
-          </p>
-        </div>
-
-      </header>
-
-      {/* ================= MAIN ================= */}
-
-      <main className="main">
-
-        {/* ================= HERO ================= */}
-
-        <section className="hero">
-
-          <div className="ai-badge">
-            ✨ Vision AI Powered
-          </div>
-
-          <h2>
-            Understand Your Medical Documents
-          </h2>
-
-          <p>
-            Upload a medical report or prescription
-            and get the information explained in
-            simple language.
-          </p>
-
-        </section>
-
-        {/* ================= UPLOAD CARD ================= */}
-
-        <section className="upload-card">
-
-          <h2>
-            Upload Medical Document
-          </h2>
-
-          <p className="description">
-            Upload your medical report or doctor's
-            prescription as an image or PDF.
-          </p>
-
-          {/* ================= FILE UPLOAD ================= */}
-
-          <label className="upload-box">
-
-            <div className="upload-icon">
-              📄
-            </div>
-
-            <h3>
-              {file
-                ? file.name
-                : "Choose a medical document"}
-            </h3>
-
-            <p>
-              JPG, PNG, WEBP or PDF •
-              Maximum 10 MB
-            </p>
-
-            <input
-              type="file"
-              accept=".jpg,.jpeg,.png,.webp,.pdf"
-              onChange={handleFileChange}
-            />
-
-          </label>
-
-          {/* ================= IMAGE PREVIEW ================= */}
-
-          {file &&
-            file.type.startsWith("image/") && (
-              <div className="preview-container">
-
-                <h3>
-                  Document Preview
-                </h3>
-
-                <img
-                  src={URL.createObjectURL(file)}
-                  alt="Medical document preview"
-                  className="document-preview"
-                />
-
-              </div>
-            )}
-
-          {/* ================= PDF PREVIEW ================= */}
-
-          {file &&
-            file.type ===
-              "application/pdf" && (
-              <div className="pdf-preview">
-
-                <span>
-                  📕
-                </span>
-
-                <div>
-
-                  <strong>
-                    PDF document selected
-                  </strong>
-
-                  <p>
-                    {file.name}
-                  </p>
-
-                </div>
-
-              </div>
-            )}
-
-          {/* ================= REMOVE FILE ================= */}
-
-          {file && (
-            <button
-              type="button"
-              className="remove-btn"
-              onClick={removeFile}
-            >
-              Remove Document
-            </button>
-          )}
-
-          {/* ================= DOCUMENT TYPE ================= */}
-
-          <div className="form-group">
-
-            <label>
-              Document Type
-            </label>
-
-            <select
-              value={documentType}
-              onChange={(event) =>
-                setDocumentType(
-                  event.target.value
-                )
-              }
-            >
-
-              <option value="Medical Report">
-                Medical Report
-              </option>
-
-              <option value="Prescription">
-                Prescription
-              </option>
-
-            </select>
-
-          </div>
-
-          {/* ================= LANGUAGE ================= */}
-
-          <div className="form-group">
-
-            <label>
-              Explanation Language
-            </label>
-
-            {/* SEARCH */}
-
-            <div className="language-search">
-
-              <span className="search-icon">
-                🔍
-              </span>
-
-              <input
-                type="text"
-                placeholder="Search language..."
-                value={languageSearch}
-                onChange={(event) =>
-                  setLanguageSearch(
-                    event.target.value
-                  )
-                }
-              />
-
-              {languageSearch && (
-                <button
-                  type="button"
-                  className="clear-search"
-                  onClick={
-                    clearLanguageSearch
-                  }
-                  aria-label="Clear language search"
-                >
-                  ✕
-                </button>
-              )}
-
-            </div>
-
-            {/* LANGUAGE DROPDOWN */}
-
-            <select
-              value={language}
-              onChange={
-                handleLanguageChange
-              }
-            >
-
-              {filteredLanguages.length >
-              0 ? (
-                filteredLanguages.map(
-                  (item) => (
-                    <option
-                      key={item.code}
-                      value={item.code}
-                    >
-                      {item.name} —{" "}
-                      {item.nativeName}
-                    </option>
-                  )
-                )
-              ) : (
-                <option disabled>
-                  No language found
-                </option>
-              )}
-
-            </select>
-
-            {/* =================
-                SELECTED LANGUAGE
-                ================= */}
-
-            {selectedLanguage && (
-              <div className="selected-language">
-
-                <span className="selected-check">
-                  ✓
-                </span>
-
-                <span>
-                  Selected Language:
-                </span>
-
-                <strong>
-                  {selectedLanguage.name}
-                </strong>
-
-                <span>
-                  —
-                </span>
-
-                <strong>
-                  {selectedLanguage.nativeName}
-                </strong>
-
-              </div>
-            )}
-
-          </div>
-
-          {/* ================= MESSAGE ================= */}
-
-          {message && (
-            <div className="message">
-              ⚠️ {message}
-            </div>
-          )}
-
-          {/* ================= ANALYZE ================= */}
-
-          <button
-            type="button"
-            className="analyze-btn"
-            onClick={handleAnalyze}
-            disabled={isAnalyzing}
-          >
-
-            {isAnalyzing
-              ? "⏳ Preparing AI Analysis..."
-              : "🔍 Analyze Document"}
-
-          </button>
-
-        </section>
-
-        {/* ================= RESULT ================= */}
-
-        {analysisStarted && (
-          <section className="result-card">
-
-            <div className="result-header">
-
-              <span>
-                ✨
-              </span>
-
-              <div>
-
-                <h2>
-                  Analysis Ready
-                </h2>
-
-                <p>
-                  Your document has been
-                  prepared for Vision AI
-                  processing.
-                </p>
-
-              </div>
-
-            </div>
-
-            <div className="result-grid">
-
-              {/* DOCUMENT */}
-
-              <div>
-
-                <span>
-                  Document
-                </span>
-
-                <strong>
-                  {documentType}
-                </strong>
-
-              </div>
-
-              {/* LANGUAGE */}
-
-              <div>
-
-                <span>
-                  Language
-                </span>
-
-                <strong>
-                  {selectedLanguage?.name}
-                  {" — "}
-                  {selectedLanguage?.nativeName}
-                </strong>
-
-              </div>
-
-              {/* FILE */}
-
-              <div>
-
-                <span>
-                  File
-                </span>
-
-                <strong>
-                  {file?.name}
-                </strong>
-
-              </div>
-
-              {/* STATUS */}
-
-              <div>
-
-                <span>
-                  AI Status
-                </span>
-
-                <strong className="pending">
-                  Backend Required
-                </strong>
-
-              </div>
-
-            </div>
-
-            <div className="next-step">
-
-              <strong>
-                Next step:
-              </strong>
-
-              <p>
-                Connect this React application
-                to the FastAPI backend and
-                Vision AI model.
-              </p>
-
-            </div>
-
-          </section>
+    <MotionConfig reducedMotion="user">
+      <div
+        className={`app-layout ${
+          isSidebarFolded ? "sidebar-is-folded" : ""
+        }`}
+      >
+        <motion.div
+          className="scroll-progress-bar"
+          style={{ scaleX }}
+          aria-hidden="true"
+        />
+
+        {/* Fixed Collapsible Dark Chocolate Sidebar */}
+        <Sidebar
+          activePage={activePage}
+          onSelectPage={setActivePage}
+          isOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          isFolded={isSidebarFolded}
+          onToggleFold={() => setIsSidebarFolded((prev) => !prev)}
+        />
+
+        {mobileMenuOpen && (
+          <div
+            className="sidebar-backdrop"
+            onClick={() => setMobileMenuOpen(false)}
+          />
         )}
 
-        {/* ================= WORKFLOW ================= */}
+        <div className="workspace-shell">
+          <TopHeader
+            theme={theme}
+            onToggleTheme={() =>
+              setTheme((prev) => (prev === "light" ? "dark" : "light"))
+            }
+            globalSearch={languageSearch}
+            onGlobalSearchChange={setLanguageSearch}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onJumpToAnalyze={jumpToUpload}
+            onSelectPage={setActivePage}
+            selectedLanguage={selectedLanguage}
+            isSidebarFolded={isSidebarFolded}
+            onToggleSidebarFold={() => setIsSidebarFolded((prev) => !prev)}
+          />
 
-        <section className="workflow">
+          <main className="main-content">
+            <AnimatePresence mode="wait">
+              {activePage === "dashboard" && (
+                <motion.div
+                  key="page-dashboard"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.28 }}
+                  style={{ display: "flex", flexDirection: "column", gap: 20 }}
+                >
+                  {/* 1. Hero Banner + Analysis Gauge Row */}
+                  <HeroAnalysisRow
+                    file={file}
+                    documentType={documentType}
+                    selectedLanguage={selectedLanguage}
+                    isAnalyzing={isAnalyzing}
+                    analysisStarted={analysisStarted}
+                    onJumpToUpload={jumpToUpload}
+                    onJumpToHowItWorks={jumpToHowItWorks}
+                    onViewFullReport={() => setActivePage("report")}
+                  />
 
-          <h2>
-            How AI Medical Works
-          </h2>
+                  {/* 2. 5-Card 3D Feature Highlight Strip */}
+                  <section
+                    className="features-strip-grid"
+                    aria-label="Key capabilities"
+                  >
+                    {FEATURE_HIGHLIGHTS.map((item, idx) => (
+                      <Tilt3DCard
+                        key={item.title}
+                        className="feature-clay-pill"
+                        intensity={7}
+                        lift={-5}
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          duration: 0.4,
+                          delay: 0.05 + idx * 0.05,
+                        }}
+                      >
+                        <motion.div
+                          className="feature-clay-icon"
+                          whileHover={{
+                            rotate: [0, -10, 10, 0],
+                            scale: 1.12,
+                          }}
+                          transition={{ duration: 0.45 }}
+                        >
+                          {item.icon}
+                        </motion.div>
+                        <div>
+                          <h4>{item.title}</h4>
+                          <p>{item.desc}</p>
+                        </div>
+                      </Tilt3DCard>
+                    ))}
+                  </section>
 
-          <div className="workflow-grid">
+                  {/* 3. Upload Studio + How It Works Row */}
+                  <div
+                    className="dashboard-middle-grid"
+                    ref={uploadSectionRef}
+                  >
+                    <UploadWorkspace {...uploadProps} />
 
-            <div className="workflow-card">
+                    <Tilt3DCard
+                      ref={howItWorksRef}
+                      className="clay-card how-it-works-card"
+                      intensity={3}
+                      lift={-3}
+                    >
+                      <div className="card-header-row">
+                        <div className="card-title-group">
+                          <motion.span
+                            whileHover={{ rotate: -8, scale: 1.1 }}
+                            style={{ display: "inline-flex" }}
+                          >
+                            <ClayBriefcase3D size={28} />
+                          </motion.span>
+                          <h3>How It Works</h3>
+                        </div>
+                        <span
+                          style={{
+                            fontSize: 12.5,
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          4-step safe pipeline
+                        </span>
+                      </div>
 
-              <span>
-                1
-              </span>
+                      <div className="how-steps-wrapper">
+                        <motion.div
+                          className="how-dotted-connector"
+                          aria-hidden="true"
+                          initial={{ scaleX: 0 }}
+                          whileInView={{ scaleX: 1 }}
+                          viewport={{ once: true, amount: 0.35 }}
+                          transition={{
+                            duration: 0.85,
+                            ease: [0.22, 1, 0.36, 1],
+                          }}
+                        >
+                          <motion.span
+                            className="how-travel-dot"
+                            animate={{ left: ["0%", "100%"] }}
+                            transition={{
+                              duration: 3.4,
+                              repeat: Infinity,
+                              ease: "easeInOut",
+                            }}
+                          />
+                        </motion.div>
 
-              <h3>
-                Upload
-              </h3>
+                        {HOW_IT_WORKS.map((step, idx) => (
+                          <motion.div
+                            key={step.step}
+                            className="how-step-item"
+                            initial={{ opacity: 0, y: 16 }}
+                            whileInView={{ opacity: 1, y: 0 }}
+                            viewport={{ once: true, amount: 0.25 }}
+                            transition={{ duration: 0.4, delay: idx * 0.1 }}
+                            whileHover={{ y: -5 }}
+                          >
+                            <motion.div
+                              className="how-step-icon-box"
+                              whileHover={{
+                                scale: 1.1,
+                                rotate: [0, -6, 6, 0],
+                              }}
+                              transition={{ duration: 0.35 }}
+                            >
+                              {step.icon}
+                            </motion.div>
+                            <span className="how-step-num">
+                              STEP {step.step}
+                            </span>
+                            <h4>{step.title}</h4>
+                            <p>{step.desc}</p>
+                          </motion.div>
+                        ))}
+                      </div>
 
-              <p>
-                Upload your medical report
-                or prescription.
-              </p>
+                      <div
+                        className="next-step-box"
+                        style={{ marginTop: 18 }}
+                      >
+                        <strong>Multilingual Ready:</strong> Currently set to{" "}
+                        <strong>
+                          {selectedLanguage?.name} (
+                          {selectedLanguage?.nativeName})
+                        </strong>{" "}
+                        for {documentType} explanations.
+                      </div>
+                    </Tilt3DCard>
+                  </div>
 
+                  {/* 4. Bottom Row: Session Activity, Supported Formats & Safety Notice */}
+                  <div className="dashboard-bottom-grid">
+                    {/* Recent Session Uploads */}
+                    <Tilt3DCard
+                      className="clay-card bottom-clay-card"
+                      intensity={4}
+                      lift={-3}
+                    >
+                      <div>
+                        <div
+                          className="card-header-row"
+                          style={{ marginBottom: 8 }}
+                        >
+                          <div className="card-title-group">
+                            <ClayDoc3D size={24} />
+                            <h3>Session Activity</h3>
+                          </div>
+                          <motion.button
+                            type="button"
+                            className="text-link-btn"
+                            onClick={() => setActivePage("library")}
+                            whileHover={{ x: 3 }}
+                          >
+                            <span>View All</span>
+                            <ArrowRight size={13} />
+                          </motion.button>
+                        </div>
+
+                        <div className="mini-list">
+                          {sessionHistory.length > 0 ? (
+                            sessionHistory.slice(0, 3).map((item) => (
+                              <motion.div
+                                key={item.id}
+                                className="mini-list-row"
+                                whileHover={{ x: 3 }}
+                              >
+                                <div style={{ minWidth: 0 }}>
+                                  <div className="mini-row-title">
+                                    {item.fileName}
+                                  </div>
+                                  <div className="mini-row-sub">
+                                    {item.documentType} • {item.languageLabel}
+                                  </div>
+                                </div>
+                                <span className="mint-pill">{item.time}</span>
+                              </motion.div>
+                            ))
+                          ) : (
+                            <>
+                              <motion.div
+                                className="mini-list-row"
+                                whileHover={{ x: 4 }}
+                              >
+                                <div>
+                                  <div className="mini-row-title">
+                                    Medical Report Intake
+                                  </div>
+                                  <div className="mini-row-sub">
+                                    Supports JPG, PNG, WEBP, PDF
+                                  </div>
+                                </div>
+                                <ChevronRight
+                                  size={16}
+                                  color="var(--text-muted)"
+                                />
+                              </motion.div>
+                              <motion.div
+                                className="mini-list-row"
+                                whileHover={{ x: 4 }}
+                              >
+                                <div>
+                                  <div className="mini-row-title">
+                                    Prescription Reader
+                                  </div>
+                                  <div className="mini-row-sub">
+                                    Clear patient-friendly summary
+                                  </div>
+                                </div>
+                                <ChevronRight
+                                  size={16}
+                                  color="var(--text-muted)"
+                                />
+                              </motion.div>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </Tilt3DCard>
+
+                    {/* Document Guides Preview */}
+                    <Tilt3DCard
+                      className="clay-card bottom-clay-card"
+                      intensity={4}
+                      lift={-3}
+                    >
+                      <div>
+                        <div
+                          className="card-header-row"
+                          style={{ marginBottom: 8 }}
+                        >
+                          <div className="card-title-group">
+                            <ClayChart3D size={24} />
+                            <h3>Supported Formats</h3>
+                          </div>
+                          <motion.button
+                            type="button"
+                            className="text-link-btn"
+                            onClick={() => setActivePage("guides")}
+                            whileHover={{ x: 3 }}
+                          >
+                            <span>Explore</span>
+                            <ArrowRight size={13} />
+                          </motion.button>
+                        </div>
+
+                        <div className="mini-template-row">
+                          {[
+                            { title: "Blood Panel", type: "Medical Report" },
+                            { title: "Prescription", type: "Prescription" },
+                            { title: "Scan Summary", type: "Medical Report" },
+                          ].map((tpl) => (
+                            <motion.div
+                              key={tpl.title}
+                              className="mini-template-card"
+                              whileHover={{ y: -5, rotateZ: -2, scale: 1.03 }}
+                              whileTap={{ scale: 0.96 }}
+                              onClick={() => {
+                                setDocumentType(tpl.type);
+                                jumpToUpload();
+                              }}
+                            >
+                              <div className="mini-template-sheet">
+                                <div
+                                  className="sheet-bar"
+                                  style={{
+                                    width: "60%",
+                                    background: "var(--coral)",
+                                  }}
+                                />
+                                <div
+                                  className="sheet-bar"
+                                  style={{ width: "90%" }}
+                                />
+                                <div
+                                  className="sheet-bar"
+                                  style={{
+                                    width: "70%",
+                                    background: "var(--mint)",
+                                  }}
+                                />
+                              </div>
+                              <span>{tpl.title}</span>
+                            </motion.div>
+                          ))}
+                        </div>
+                      </div>
+                    </Tilt3DCard>
+
+                    {/* Important Medical Safety Notice */}
+                    <div className="safety-clay-card">
+                      <div className="safety-clay-head">
+                        <motion.span
+                          animate={{ scale: [1, 1.14, 1] }}
+                          transition={{
+                            duration: 2.6,
+                            repeat: Infinity,
+                            ease: "easeInOut",
+                          }}
+                          style={{ display: "inline-flex" }}
+                        >
+                          <ShieldAlert size={19} />
+                        </motion.span>
+                        <h3>Important Medical Safety Notice</h3>
+                      </div>
+                      <p>
+                        This system is designed for informational assistance
+                        only. It does not diagnose diseases, prescribe new
+                        medicines, change medication dosage, or tell users to
+                        stop or start medication.
+                      </p>
+                      <p>
+                        If information is unclear or uncertain, it should be
+                        verified with a qualified healthcare professional.
+                      </p>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+
+              {activePage === "analyze" && (
+                <motion.div
+                  key="page-analyze"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.28 }}
+                  style={{ display: "flex", flexDirection: "column", gap: 20 }}
+                >
+                  <div className="subpage-header-banner">
+                    <div>
+                      <h2>Analyse Medical Document</h2>
+                      <p>
+                        Upload a report or prescription, choose your language,
+                        and prepare for Vision AI processing.
+                      </p>
+                    </div>
+                  </div>
+                  <UploadWorkspace {...uploadProps} />
+                </motion.div>
+              )}
+
+              {activePage === "report" && (
+                <DetailedReportView
+                  key="page-report"
+                  file={file}
+                  imagePreviewUrl={imagePreviewUrl}
+                  documentType={documentType}
+                  selectedLanguage={selectedLanguage}
+                  analysisStarted={analysisStarted}
+                  analysisResult={analysisResult}
+                  analysisError={analysisError}
+                  translatedResult={translatedResult}
+                  isTranslating={isTranslating}
+                  translateError={translateError}
+                  onTranslateLanguage={handleTranslateLanguage}
+                  onRetryAnalyze={handleAnalyze}
+                  onGoToAnalyze={() => setActivePage("analyze")}
+                />
+              )}
+
+              {activePage === "guides" && (
+                <GuidesView
+                  key="page-guides"
+                  onUseDocumentType={(type) => {
+                    setDocumentType(type);
+                    setActivePage("analyze");
+                  }}
+                />
+              )}
+
+              {activePage === "library" && (
+                <LibraryView
+                  key="page-library"
+                  history={sessionHistory}
+                  onOpenHistoryItem={handleOpenHistoryItem}
+                  onDeleteHistoryItem={handleDeleteHistoryItem}
+                  onJumpToAnalyze={() => setActivePage("analyze")}
+                />
+              )}
+
+              {activePage === "safety" && <SafetyHelpView key="page-safety" />}
+
+              {activePage === "settings" && (
+                <SettingsProfileView
+                  key="page-settings"
+                  theme={theme}
+                  onToggleTheme={() =>
+                    setTheme((prev) => (prev === "light" ? "dark" : "light"))
+                  }
+                  selectedLanguage={selectedLanguage}
+                  palette={palette}
+                  onSelectPalette={setPalette}
+                />
+              )}
+            </AnimatePresence>
+          </main>
+
+          <footer className="clay-footer">
+            <div>
+              <strong>AI Medical</strong> — Medical Report &amp; Prescription
+              Understanding System
             </div>
+            <div>Academic Project • Vision AI • Multimodal AI</div>
+          </footer>
+        </div>
 
-            <div className="workflow-card">
-
-              <span>
-                2
-              </span>
-
-              <h3>
-                Vision AI
-              </h3>
-
-              <p>
-                Analyze the visual content
-                of the document.
-              </p>
-
-            </div>
-
-            <div className="workflow-card">
-
-              <span>
-                3
-              </span>
-
-              <h3>
-                Validation
-              </h3>
-
-              <p>
-                Check extracted values
-                and information.
-              </p>
-
-            </div>
-
-            <div className="workflow-card">
-
-              <span>
-                4
-              </span>
-
-              <h3>
-                Explanation
-              </h3>
-
-              <p>
-                Explain accepted information
-                in the selected language.
-              </p>
-
-            </div>
-
-          </div>
-
-        </section>
-
-        {/* ================= SAFETY ================= */}
-
-        <section className="safety">
-
-          <h3>
-            ⚠️ Important Medical Safety Notice
-          </h3>
-
-          <p>
-            This system is designed for
-            informational assistance only.
-            It does not diagnose diseases,
-            prescribe new medicines, change
-            medication dosage, or tell users
-            to stop or start medication.
-          </p>
-
-          <p>
-            If information is unclear or
-            uncertain, it should be verified
-            with a qualified healthcare
-            professional.
-          </p>
-
-        </section>
-
-      </main>
-
-      {/* ================= FOOTER ================= */}
-
-      <footer className="footer">
-
-        <h3>
-          AI Medical
-        </h3>
-
-        <p>
-          Medical Report & Prescription
-          Understanding System
-        </p>
-
-        <p>
-          Academic Project • Vision AI •
-          Multimodal AI
-        </p>
-
-      </footer>
-
-    </div>
+        {/* Mobile Bottom Navigation */}
+        <nav className="mobile-bottom-nav" aria-label="Mobile Navigation">
+          {[
+            { id: "dashboard", label: "Home", icon: LayoutDashboard },
+            { id: "analyze", label: "Analyse", icon: FileSearch },
+            { id: "report", label: "Report", icon: BarChart3 },
+            { id: "library", label: "Library", icon: FolderKanban },
+          ].map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`mobile-bottom-btn ${
+                activePage === id ? "is-active" : ""
+              }`}
+              onClick={() => setActivePage(id)}
+            >
+              <Icon size={17} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+      </div>
+    </MotionConfig>
   );
 }
 

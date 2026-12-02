@@ -1,0 +1,170 @@
+"""Structured Pydantic schemas for Vision AI extraction, validation, and responses."""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.schemas.common import (
+    DocumentCategory,
+    RangeStatus,
+    ReadabilityLevel,
+    ReliabilityLevel,
+)
+from app.schemas.document import PagePreviewMeta, QualityMetrics
+
+
+class ReferenceRange(BaseModel):
+    """Reference bounds strictly as printed on the uploaded report."""
+
+    lower: float | None = None
+    upper: float | None = None
+    raw: str | None = None
+
+
+class RawExtractedTest(BaseModel):
+    """Unvalidated lab/vital field extracted directly by Vision AI."""
+
+    name: str | None = None
+    value: float | str | None = None
+    unit: str | None = None
+    reference_range: ReferenceRange | None = None
+    source_text: str | None = None
+    readability: ReadabilityLevel = "partial"
+    page_number: int = 1
+    bbox: list[int] | None = Field(default=None, description="[ymin, xmin, ymax, xmax] 0-1000")
+
+
+class RawExtractedMedicine(BaseModel):
+    """Unvalidated prescription medication line extracted directly by Vision AI."""
+
+    name: str | None = None
+    dosage: str | None = None
+    frequency: str | None = None
+    duration: str | None = None
+    instructions: str | None = None
+    source_text: str | None = None
+    readability: ReadabilityLevel = "partial"
+    page_number: int = 1
+    bbox: list[int] | None = None
+
+
+class RawExtractedDiagram(BaseModel):
+    """Visible medical diagram or chart information extracted by Vision AI."""
+
+    diagram_type: str = "diagram"
+    title: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    relationships: list[str] = Field(default_factory=list)
+    annotations: list[str] = Field(default_factory=list)
+    educational_description: str | None = None
+    page_number: int = 1
+    bbox: list[int] | None = None
+
+
+class RawExtractedTable(BaseModel):
+    """Structured table extracted visually from a medical document."""
+
+    title: str | None = None
+    headers: list[str] = Field(default_factory=list)
+    rows: list[list[str]] = Field(default_factory=list)
+    page_number: int = 1
+
+
+class RawVLMExtraction(BaseModel):
+    """Strict structured JSON schema requested from the Vision AI provider."""
+
+    document_type: DocumentCategory = "unknown"
+    language_detected: str = "English"
+    tests: list[RawExtractedTest] = Field(default_factory=list)
+    medicines: list[RawExtractedMedicine] = Field(default_factory=list)
+    diagrams: list[RawExtractedDiagram] = Field(default_factory=list)
+    tables: list[RawExtractedTable] = Field(default_factory=list)
+    summary: str = ""
+    warnings: list[str] = Field(default_factory=list)
+
+
+class RereadPrescriptionPass(BaseModel):
+    """Independent second reading pass for handwriting agreement verification."""
+
+    medicines: list[RawExtractedMedicine] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+class ValidatedTestItem(BaseModel):
+    """Validated lab/test item enriched by Python range rules and reliability scoring."""
+
+    name: str
+    value: float | str | None = None
+    unit: str | None = None
+    reference_range: ReferenceRange | None = None
+    range_status: RangeStatus = "unknown"
+    source_text: str | None = None
+    readability: ReadabilityLevel = "partial"
+    reliability: ReliabilityLevel = "needs_verification"
+    page_number: int = 1
+    bbox: list[int] | None = None
+    explanation: str = ""
+
+
+class ValidatedMedicineItem(BaseModel):
+    """Validated prescription item with two-pass agreement and mandatory verification flag."""
+
+    name: str | None = None
+    dosage: str | None = None
+    frequency: str | None = None
+    duration: str | None = None
+    instructions: str | None = None
+    pass1_reading: str | None = None
+    pass2_reading: str | None = None
+    agreement: Literal["matched", "mismatch", "single_pass", "unreadable"] = "single_pass"
+    readability: ReadabilityLevel = "partial"
+    reliability: ReliabilityLevel = "needs_verification"
+    requires_professional_verification: bool = True
+    source_text: str | None = None
+    page_number: int = 1
+    bbox: list[int] | None = None
+    explanation: str = ""
+
+
+class ValidatedDiagramItem(BaseModel):
+    """Validated non-diagnostic diagram understanding block."""
+
+    diagram_type: str
+    title: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    relationships: list[str] = Field(default_factory=list)
+    annotations: list[str] = Field(default_factory=list)
+    educational_description: str = ""
+    page_number: int = 1
+    bbox: list[int] | None = None
+    approximate_highlight_notice: str = (
+        "Bounding boxes are approximate model-generated visual regions."
+    )
+
+
+class AnalysisResultResponse(BaseModel):
+    """Complete structured response consumed by the React frontend."""
+
+    analysis_id: str
+    ai_status: Literal["completed", "provider_not_configured"] = "completed"
+    provider: str
+    model: str
+    document_type: DocumentCategory
+    requested_document_type: str
+    language: str
+    page_count: int
+    quality_summary: QualityMetrics
+    pages: list[PagePreviewMeta] = Field(default_factory=list)
+    tests: list[ValidatedTestItem] = Field(default_factory=list)
+    medicines: list[ValidatedMedicineItem] = Field(default_factory=list)
+    diagrams: list[ValidatedDiagramItem] = Field(default_factory=list)
+    tables: list[RawExtractedTable] = Field(default_factory=list)
+    summary: str = ""
+    warnings: list[str] = Field(default_factory=list)
+    requires_professional_verification: bool = True
+    synthetic_demo_mode: bool = True
+    disclaimer: str = (
+        "Informational assistance only. Does not diagnose diseases, prescribe "
+        "medicines, or alter medication dosages. Verify unclear details with a "
+        "qualified healthcare professional."
+    )
