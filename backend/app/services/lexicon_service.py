@@ -57,16 +57,47 @@ def normalize_med_stem(raw_name: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", "", stem.lower())
 
 
+def _stem_tokens(raw_stem: str) -> list[str]:
+    return [t for t in re.split(r"[^a-z0-9]+", raw_stem.lower()) if t]
+
+
+def _compatible_variant_tokens(tokens_a: list[str], tokens_b: list[str]) -> bool:
+    """Prevent dangerous cross-variant substitutions (e.g. 'Telma' vs 'Telma AM', '-P' vs '-SP')."""
+    if len(tokens_a) != len(tokens_b):
+        # Allow matching only when a numeric strength at the end was extracted separately into dosage
+        if abs(len(tokens_a) - len(tokens_b)) == 1 and (
+            (len(tokens_a) > len(tokens_b) and tokens_a[-1].isdigit())
+            or (len(tokens_b) > len(tokens_a) and tokens_b[-1].isdigit())
+        ):
+            short_len = min(len(tokens_a), len(tokens_b))
+            tokens_a = tokens_a[:short_len]
+            tokens_b = tokens_b[:short_len]
+        else:
+            return False
+
+    for ta, tb in zip(tokens_a, tokens_b):
+        if ta.isdigit() or tb.isdigit():
+            if ta != tb:
+                return False
+        elif len(ta) <= 3 or len(tb) <= 3:
+            # Combination / salt suffixes (D, P, SP, AM, AT, CV, D3, LS, LC) must match exactly
+            if ta != tb:
+                return False
+    return True
+
+
 def find_lexicon_match(
     raw_name: str | None,
-    min_similarity: float = 0.80,
+    min_similarity: float = 0.88,
 ) -> LexiconMatch | None:
     """
     Search the local curated prescription reference dictionary ONLY for close fuzzy/exact
-    spellings (>= 0.80 similarity) to catch single-character handwriting slips like
-    'PANTAKIND RAET' -> 'Pantakind Raft'. Never guesses dissimilar strings.
+    spellings (>= 0.88 similarity with identical variant/suffix modifiers) to catch safe
+    single-character OCR/handwriting slips without switching combination drugs or strengths.
     """
-    norm_input = normalize_med_stem(raw_name)
+    _, raw_stem = extract_dosage_form_prefix(raw_name)
+    tokens_in = _stem_tokens(raw_stem)
+    norm_input = "".join(tokens_in)
     if len(norm_input) < 4:
         return None
 
@@ -74,7 +105,10 @@ def find_lexicon_match(
     best: LexiconMatch | None = None
 
     for entry in data.get("medicines", []):
-        norm_entry = re.sub(r"[^a-z0-9]+", "", entry["name"].lower())
+        tokens_entry = _stem_tokens(entry["name"])
+        if not _compatible_variant_tokens(tokens_in, tokens_entry):
+            continue
+        norm_entry = "".join(tokens_entry)
         if not norm_entry:
             continue
         score = SequenceMatcher(None, norm_input, norm_entry).ratio()

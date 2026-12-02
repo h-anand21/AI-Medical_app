@@ -299,3 +299,21 @@ def test_rxnorm_lookup_returns_reference_for_unseen_drug() -> None:
         ref = asyncio.run(lookup_rxnorm_reference("Tab. Lisinopril"))
 
     assert ref == "NIH RxNorm Reference: Lisinopril Oral Tablet"
+
+
+def test_lexicon_never_swaps_drug_variants_or_strength_suffixes() -> None:
+    from app.services.lexicon_service import find_lexicon_match
+
+    # Standalone "Telma" must NEVER become "Telma AM" (which contains Amlodipine!)
+    match_telma = find_lexicon_match("Tab. Telma")
+    if match_telma is not None:
+        assert "AM" not in match_telma.canonical_name.upper()
+
+    # "-SP" must NEVER become "-P"
+    match_sp = find_lexicon_match("Tab. Zerodol-SP")
+    assert match_sp is not None
+    assert match_sp.canonical_name == "Zerodol-SP"
+
+    match_p = find_lexicon_match("Tab. Zerodol-P")
+    assert match_p is not None
+    assert match_p.canonical_name == "Zerodol-P"
