@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.localization import TranslatedUiLabels
+
 from app.schemas.common import (
     DocumentCategory,
     RangeStatus,
@@ -206,6 +208,8 @@ class AnalysisResultResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     requires_professional_verification: bool = True
     synthetic_demo_mode: bool = True
+    is_rtl: bool = False
+    ui_labels: TranslatedUiLabels | None = None
     disclaimer: str = (
         "Informational assistance only. Does not diagnose diseases, prescribe "
         "medicines, or alter medication dosages. Verify unclear details with a "

@@ -3,6 +3,7 @@
 from pydantic import BaseModel, Field
 
 from app.schemas.analysis import AnalysisResultResponse
+from app.schemas.localization import TranslatedUiLabels
 
 
 class TranslateRequest(BaseModel):
@@ -18,6 +19,7 @@ class TranslateResponse(BaseModel):
 
     target_language: str
     target_language_code: str | None = None
+    is_rtl: bool = False
     translated_summary: str
     test_explanations: list[str] = Field(default_factory=list)
     medicine_explanations: list[str] = Field(default_factory=list)
