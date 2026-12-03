@@ -279,11 +279,12 @@ def test_auto_provider_still_translates_via_llm_after_cloud_vision_ocr_fallback(
         language="hi",
         page_count=1,
         quality_summary=QualityMetrics(
+            status="clear",
             blur_score=99.0,
-            brightness=140.0,
-            contrast=50.0,
-            resolution="800x600",
             quality_score=0.95,
+            brightness=140.0,
+            width=800,
+            height=600,
         ),
         summary="Prescription parsed by Cloud Vision OCR.",
     )
