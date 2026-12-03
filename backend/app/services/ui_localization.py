@@ -499,7 +499,7 @@ async def get_or_translate_ui_labels(
             translated = await provider.generate_structured_text(prompt, TranslatedUiLabels)
             merged = cache_ui_labels(lang_code, translated)
             return merged, False, ""
-        except ProviderExecutionError as exc:
+        except (ProviderExecutionError, ValueError) as exc:
             logger.info("Dynamic UI translation via %s failed: %s", provider.provider_name, exc)
 
     # Secondary fallback via Google Cloud Translation v2 if enabled on cloud key

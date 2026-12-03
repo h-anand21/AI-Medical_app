@@ -238,8 +238,15 @@ async def run_document_analysis(
 
     # Apply grounded translation if user picked a non-English language
     if target_language.lower() not in ("en", "english"):
-        translated = await translate_analysis(result, target_language, provider)
+        translated = await translate_analysis(
+            result,
+            target_language,
+            provider,
+            cloud_api_key=settings.cloud_vision_api_key,
+        )
         result.summary = translated.translated_summary
+        result.is_rtl = translated.is_rtl
+        result.ui_labels = translated.ui_labels
         if translated.translated_complaints:
             result.metadata.chief_complaints = translated.translated_complaints
         if translated.translated_advised_tests:

@@ -13,6 +13,7 @@ from app.schemas.chat import (
     TranslateRequest,
     TranslateResponse,
 )
+from app.schemas.localization import UiTranslateRequest, UiTranslateResponse
 from app.services.chat_service import answer_document_question
 from app.services.storage_service import (
     delete_analysis_record,
@@ -20,6 +21,11 @@ from app.services.storage_service import (
     list_user_history,
 )
 from app.services.translation_service import translate_analysis
+from app.services.ui_localization import (
+    get_or_translate_ui_labels,
+    is_rtl_language,
+    resolve_language,
+)
 from app.services.vision_adapter import (
     BaseVisionProvider,
     ProviderExecutionError,
@@ -27,6 +33,36 @@ from app.services.vision_adapter import (
 )
 
 router = APIRouter(prefix="/api", tags=["Insights & History"])
+
+
+@router.post("/translate/ui", response_model=UiTranslateResponse)
+@limiter.limit("60/minute")
+async def translate_ui_bundle(
+    request: Request,  # noqa: ARG001
+    body: UiTranslateRequest,
+    x_gemini_api_key: str | None = Header(default=None),
+    _user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    provider: BaseVisionProvider = Depends(resolve_vision_provider),
+) -> UiTranslateResponse:
+    """Return cached or dynamically translated report/chat/pipeline UI strings for any language."""
+    active_provider = _select_provider(
+        provider, settings, body.vision_provider, x_gemini_api_key
+    )
+    lang_code, lang_name = resolve_language(body.target_language)
+    labels, cached, notice = await get_or_translate_ui_labels(
+        lang_code,
+        active_provider,
+        cloud_api_key=settings.cloud_vision_api_key,
+    )
+    return UiTranslateResponse(
+        target_language=lang_name,
+        target_language_code=lang_code,
+        is_rtl=is_rtl_language(lang_code),
+        cached=cached,
+        labels=labels,
+        notice=notice,
+    )
 
 
 @router.post("/translate", response_model=TranslateResponse)
@@ -48,6 +84,7 @@ async def translate_document_explanations(
             analysis=body.analysis,
             target_language=body.target_language,
             provider=active_provider,
+            cloud_api_key=settings.cloud_vision_api_key,
         )
     except ProviderNotConfiguredError as exc:
         raise HTTPException(
@@ -81,6 +118,7 @@ async def chat_with_document(
             question=body.question,
             language=body.language,
             provider=active_provider,
+            cloud_api_key=settings.cloud_vision_api_key,
         )
     except ProviderNotConfiguredError as exc:
         raise HTTPException(

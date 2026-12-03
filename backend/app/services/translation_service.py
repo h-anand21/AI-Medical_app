@@ -1,91 +1,33 @@
 """Grounded explanation translation preserving exact medicine names, values, and units."""
 
+import asyncio
 import json
 
 from pydantic import BaseModel, Field
 
+from app.core.logging import get_logger
 from app.prompts.medical_prompts import GROUNDED_TRANSLATION_PROMPT
 from app.schemas.analysis import AnalysisResultResponse
 from app.schemas.chat import TranslateResponse
+from app.schemas.localization import TranslatedUiLabels
 from app.services.safety_service import enforce_safe_output_text
+from app.services.ui_localization import (
+    CANONICAL_EN_UI,
+    LANGUAGE_LABELS,
+    VERIFIED_DISCLAIMERS,
+    get_cached_ui_labels,
+    get_or_translate_ui_labels,
+    is_rtl_language,
+    resolve_language,
+    translate_texts_via_cloud_api,
+)
 from app.services.vision_adapter import (
     BaseVisionProvider,
     ProviderExecutionError,
     ProviderNotConfiguredError,
 )
 
-LANGUAGE_LABELS = {
-    "en": "English",
-    "hi": "Hindi",
-    "bn": "Bengali",
-    "te": "Telugu",
-    "ta": "Tamil",
-    "mr": "Marathi",
-    "gu": "Gujarati",
-    "kn": "Kannada",
-    "ml": "Malayalam",
-    "pa": "Punjabi",
-    "or": "Odia",
-    "as": "Assamese",
-    "ur": "Urdu",
-    "ne": "Nepali",
-    "sa": "Sanskrit",
-    "mai": "Maithili",
-    "kok": "Konkani",
-    "sd": "Sindhi",
-    "ks": "Kashmiri",
-    "mni": "Manipuri",
-    "doi": "Dogri",
-    "brx": "Bodo",
-    "sat": "Santali",
-    "es": "Spanish",
-    "fr": "French",
-    "de": "German",
-    "it": "Italian",
-    "pt": "Portuguese",
-    "ru": "Russian",
-    "ar": "Arabic",
-    "zh": "Chinese",
-    "ja": "Japanese",
-    "ko": "Korean",
-    "tr": "Turkish",
-    "vi": "Vietnamese",
-    "id": "Indonesian",
-    "th": "Thai",
-    "nl": "Dutch",
-    "pl": "Polish",
-    "uk": "Ukrainian",
-    "fa": "Persian",
-    "he": "Hebrew",
-    "sw": "Swahili",
-    "ro": "Romanian",
-    "el": "Greek",
-    "cs": "Czech",
-    "hu": "Hungarian",
-    "sv": "Swedish",
-    "da": "Danish",
-    "fi": "Finnish",
-    "no": "Norwegian",
-}
-_NAME_TO_CODE = {name.lower(): code for code, name in LANGUAGE_LABELS.items()}
-
-VERIFIED_DISCLAIMERS = {
-    "en": (
-        "Informational assistance only. Does not diagnose diseases, prescribe "
-        "medicines, or alter medication dosages. Verify unclear details with a "
-        "qualified healthcare professional."
-    ),
-    "bn": (
-        "এটি শুধুমাত্র তথ্যমূলক সহায়তার জন্য। এটি কোনো রোগ নির্ণয় করে না, কোনো "
-        "ওষুধের পরামর্শ দেয় না বা ওষুধের মাত্রা পরিবর্তন করে না। যেকোনো অস্পষ্ট তথ্য "
-        "একজন যোগ্য চিকিৎসক বা ফার্মাসিস্টের সাথে যাচাই করুন।"
-    ),
-    "hi": (
-        "यह केवल जानकारी के लिए सहायता है। यह न तो बीमारी का निदान करता है, न ही "
-        "दवा लिखता है और न ही दवा की खुराक बदलता है। किसी भी अस्पष्ट विवरण की पुष्टि "
-        "योग्य डॉक्टर या फार्मासिस्ट से करें।"
-    ),
-}
+logger = get_logger("ai_medical.translation")
 
 
 class _TranslatedPayload(BaseModel):
@@ -102,21 +44,11 @@ class _TranslatedPayload(BaseModel):
     preserved_notice: str = ""
 
 
-def _resolve_language(target_language: str) -> tuple[str, str]:
-    raw = (target_language or "en").strip()
-    low = raw.lower()
-    if low in LANGUAGE_LABELS:
-        return low, LANGUAGE_LABELS[low]
-    if low in _NAME_TO_CODE:
-        code = _NAME_TO_CODE[low]
-        return code, LANGUAGE_LABELS[code]
-    return low, raw
-
-
 def _preserved_response(
     analysis: AnalysisResultResponse,
     target_language: str,
     target_language_code: str,
+    ui_labels: TranslatedUiLabels | None = None,
     preserved_notice: str | None = None,
 ) -> TranslateResponse:
     kwargs: dict = {}
@@ -125,6 +57,7 @@ def _preserved_response(
     return TranslateResponse(
         target_language=target_language,
         target_language_code=target_language_code,
+        is_rtl=is_rtl_language(target_language_code),
         translated_summary=analysis.summary,
         test_explanations=[t.explanation for t in analysis.tests],
         medicine_explanations=[m.explanation for m in analysis.medicines],
@@ -137,7 +70,105 @@ def _preserved_response(
         translated_disclaimer=VERIFIED_DISCLAIMERS.get(
             target_language_code, analysis.disclaimer
         ),
+        ui_labels=ui_labels,
         **kwargs,
+    )
+
+
+async def _cloud_translate_analysis(
+    analysis: AnalysisResultResponse,
+    lang_code: str,
+    lang_name: str,
+    cloud_api_key: str | None,
+    ui_labels: TranslatedUiLabels,
+) -> TranslateResponse | None:
+    """Batch-translate clinical fields cleanly via Cloud Translation v2 when LLM is unavailable."""
+    if not cloud_api_key:
+        return None
+
+    # Pack all non-empty strings in order for a single HTTP request
+    segments: list[str] = []
+
+    def add_seg(text: str | None) -> int | None:
+        if not text:
+            return None
+        idx = len(segments)
+        segments.append(text)
+        return idx
+
+    sum_idx = add_seg(analysis.summary)
+    test_idxs = [add_seg(t.explanation) for t in analysis.tests]
+    med_idxs = [add_seg(m.explanation) for m in analysis.medicines]
+    diag_idxs = [add_seg(d.educational_description) for d in analysis.diagrams]
+    comp_idxs = [add_seg(c) for c in analysis.metadata.chief_complaints]
+    adv_idxs = [add_seg(a) for a in analysis.metadata.advised_tests]
+    cat_idxs = [add_seg(m.category) for m in analysis.medicines]
+    instr_idxs = [add_seg(m.instructions) for m in analysis.medicines]
+
+    note_idxs: list[list[tuple[str, int | None]]] = []
+    for med in analysis.medicines:
+        med_pairs: list[tuple[str, int | None]] = []
+        for note in med.abbreviation_notes:
+            if ":" in note:
+                prefix, rest = note.split(":", 1)
+                med_pairs.append((f"{prefix.strip()}: ", add_seg(rest.strip())))
+            else:
+                med_pairs.append(("", add_seg(note)))
+        note_idxs.append(med_pairs)
+
+    disc_idx = None if lang_code in VERIFIED_DISCLAIMERS else add_seg(analysis.disclaimer)
+    notice_idx = add_seg(
+        "Original medicine names, numeric values, and clinical units are preserved verbatim."
+    )
+
+    if not segments:
+        return None
+
+    translated = await translate_texts_via_cloud_api(segments, lang_code, cloud_api_key)
+    if not translated:
+        return None
+
+    def pick(idx: int | None, fallback: str = "") -> str:
+        if idx is None or idx >= len(translated):
+            return fallback
+        return enforce_safe_output_text(translated[idx])
+
+    return TranslateResponse(
+        target_language=lang_name,
+        target_language_code=lang_code,
+        is_rtl=is_rtl_language(lang_code),
+        translated_summary=pick(sum_idx, analysis.summary),
+        test_explanations=[pick(i, t.explanation) for i, t in zip(test_idxs, analysis.tests, strict=True)],
+        medicine_explanations=[
+            pick(i, m.explanation) for i, m in zip(med_idxs, analysis.medicines, strict=True)
+        ],
+        diagram_descriptions=[
+            pick(i, d.educational_description)
+            for i, d in zip(diag_idxs, analysis.diagrams, strict=True)
+        ],
+        translated_complaints=[
+            pick(i, c) for i, c in zip(comp_idxs, analysis.metadata.chief_complaints, strict=True) if c
+        ],
+        translated_advised_tests=[
+            pick(i, a) for i, a in zip(adv_idxs, analysis.metadata.advised_tests, strict=True) if a
+        ],
+        translated_abbreviation_notes=[
+            [f"{prefix}{pick(idx)}".strip() for prefix, idx in pairs if idx is not None]
+            for pairs in note_idxs
+        ],
+        translated_medicine_categories=[
+            pick(i) if m.category else None
+            for i, m in zip(cat_idxs, analysis.medicines, strict=True)
+        ],
+        translated_medicine_instructions=[
+            pick(i) if m.instructions else None
+            for i, m in zip(instr_idxs, analysis.medicines, strict=True)
+        ],
+        translated_disclaimer=(
+            VERIFIED_DISCLAIMERS.get(lang_code) or pick(disc_idx, analysis.disclaimer)
+        ),
+        ui_labels=ui_labels,
+        preserved_notice=pick(notice_idx),
     )
 
 
@@ -145,24 +176,36 @@ async def translate_analysis(
     analysis: AnalysisResultResponse,
     target_language: str,
     provider: BaseVisionProvider,
+    cloud_api_key: str | None = None,
 ) -> TranslateResponse:
-    """Translate validated explanations while keeping numbers, units, and medicine names intact."""
-    lang_code, lang_name = _resolve_language(target_language)
+    """Translate validated explanations + UI labels for any selected language cleanly."""
+    lang_code, lang_name = resolve_language(target_language)
 
     if lang_code == "en":
-        return _preserved_response(analysis, "English", "en")
+        return _preserved_response(analysis, "English", "en", ui_labels=CANONICAL_EN_UI)
 
-    if not provider.is_configured():
+    if not provider.is_configured() and not (cloud_api_key or "").strip():
         raise ProviderNotConfiguredError(
             "No Vision/LLM provider is configured for multilingual translation."
         )
 
-    active_provider = getattr(provider, "last_used_provider", provider.provider_name)
-    if provider.provider_name == "cloud_vision" or active_provider == "cloud_vision":
+    cached_ui = get_cached_ui_labels(lang_code)
+
+    # Only short-circuit when user explicitly picked Cloud Vision OCR-only mode
+    if provider.provider_name == "cloud_vision":
+        ui_labels, _, _ = await get_or_translate_ui_labels(
+            lang_code, provider, cloud_api_key=cloud_api_key
+        )
+        cloud_res = await _cloud_translate_analysis(
+            analysis, lang_code, lang_name, cloud_api_key, ui_labels
+        )
+        if cloud_res:
+            return cloud_res
         return _preserved_response(
             analysis,
             f"{lang_name} (OCR Preserved)",
             lang_code,
+            ui_labels=ui_labels,
             preserved_notice=(
                 "Cloud Vision OCR extracts original text & values without AI translation. "
                 "Switch Vision Engine to Google Gemini or Ollama in Settings for translated output."
@@ -192,13 +235,29 @@ async def translate_analysis(
     )
 
     try:
-        result = await provider.generate_structured_text(prompt, _TranslatedPayload)
+        if cached_ui is None:
+            result, (ui_labels, _, _) = await asyncio.gather(
+                provider.generate_structured_text(prompt, _TranslatedPayload),
+                get_or_translate_ui_labels(lang_code, provider, cloud_api_key=cloud_api_key),
+            )
+        else:
+            result = await provider.generate_structured_text(prompt, _TranslatedPayload)
+            ui_labels = cached_ui
     except ProviderExecutionError:
         if provider.provider_name == "auto":
+            ui_labels, _, _ = await get_or_translate_ui_labels(
+                lang_code, provider, cloud_api_key=cloud_api_key
+            )
+            cloud_res = await _cloud_translate_analysis(
+                analysis, lang_code, lang_name, cloud_api_key, ui_labels
+            )
+            if cloud_res:
+                return cloud_res
             return _preserved_response(
                 analysis,
                 f"{lang_name} (OCR Preserved)",
                 lang_code,
+                ui_labels=ui_labels,
                 preserved_notice=(
                     "Gemini translation was unavailable; original validated English fields preserved."
                 ),
@@ -208,6 +267,7 @@ async def translate_analysis(
     return TranslateResponse(
         target_language=lang_name,
         target_language_code=lang_code,
+        is_rtl=is_rtl_language(lang_code),
         translated_summary=enforce_safe_output_text(result.translated_summary),
         test_explanations=[enforce_safe_output_text(x) for x in result.test_explanations],
         medicine_explanations=[
@@ -242,6 +302,7 @@ async def translate_analysis(
                 else None
             )
         ),
+        ui_labels=ui_labels,
         **(
             {"preserved_notice": enforce_safe_output_text(result.preserved_notice)}
             if result.preserved_notice
