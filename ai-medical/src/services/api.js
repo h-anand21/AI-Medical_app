@@ -281,6 +281,18 @@ export function analyzeDocument({
   });
 }
 
+export function translateUiLabels(targetLanguage, visionProvider, authToken) {
+  return requestJson("/api/translate/ui", {
+    method: "POST",
+    body: {
+      target_language: targetLanguage,
+      vision_provider: visionProvider || null,
+    },
+    authToken,
+    timeoutMs: 25000,
+  });
+}
+
 export function translateAnalysis(analysis, targetLanguage, visionProvider, authToken) {
   return requestJson("/api/translate", {
     method: "POST",
