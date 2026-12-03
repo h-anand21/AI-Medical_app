@@ -30,6 +30,7 @@ class TranslateResponse(BaseModel):
     translated_medicine_categories: list[str | None] = Field(default_factory=list)
     translated_medicine_instructions: list[str | None] = Field(default_factory=list)
     translated_disclaimer: str | None = None
+    ui_labels: TranslatedUiLabels | None = None
     preserved_notice: str = (
         "Original medicine names, numeric values, and clinical units are preserved verbatim."
     )
