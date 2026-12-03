@@ -557,6 +557,7 @@ function UploadWorkspace({
                 <StructuredFindingsView
                   analysis={analysisResult}
                   targetLanguageCode={language}
+                  uiLabelsOverride={uiOverride}
                   compact
                 />
               </div>

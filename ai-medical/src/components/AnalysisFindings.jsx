@@ -109,6 +109,7 @@ export function StructuredFindingsView({
   targetLanguageCode = "en",
   availableLanguages = [],
   onChangeTargetLanguage,
+  uiLabelsOverride = null,
 }) {
   if (!analysis) return null;
 
@@ -119,7 +120,9 @@ export function StructuredFindingsView({
       targetLanguageCode ||
       "en"
   );
-  const labels = getReportLabels(activeLang);
+  const uiOverride =
+    translatedResult?.ui_labels || analysis.ui_labels || uiLabelsOverride || null;
+  const labels = getReportLabels(activeLang, uiOverride);
 
   const summaryText =
     translatedResult?.translated_summary || analysis.summary || labels.noSummaryReturned;
@@ -154,7 +157,10 @@ export function StructuredFindingsView({
     : meta.patient_age_sex || null;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+    <div
+      dir={labels.isRtl ? "rtl" : "ltr"}
+      style={{ display: "flex", flexDirection: "column", gap: 14 }}
+    >
       {/* Re-translation Controls (Full view) */}
       {!compact && onTranslateLanguage && (
         <div
