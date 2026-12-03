@@ -30,6 +30,7 @@ function UploadWorkspace({
   documentType,
   onSelectDocumentType,
   language,
+  dynamicUiOverride = null,
   languageSearch,
   onLanguageSearchChange,
   onClearLanguageSearch,

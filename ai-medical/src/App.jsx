@@ -45,8 +45,15 @@ import {
   fetchHistory,
   fetchResultById,
   translateAnalysis,
+  translateUiLabels,
   VISION_PROVIDERS,
 } from "./services/api";
+import {
+  getReportLabels,
+  needsDynamicUiFetch,
+  normalizeReportLangCode,
+  saveDynamicUiLabels,
+} from "./i18n/reportLabels";
 import "./App.css";
 
 const ALLOWED_TYPES = [
@@ -239,6 +246,8 @@ function App() {
 
   const [translateError, setTranslateError] = useState("");
 
+  const [dynamicUiMap, setDynamicUiMap] = useState({});
+
   useEffect(() => {
     let cancelled = false;
     fetchHealth()
@@ -278,6 +287,24 @@ function App() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    const code = normalizeReportLangCode(language);
+    if (!needsDynamicUiFetch(code) || dynamicUiMap[code]) return undefined;
+    let cancelled = false;
+    translateUiLabels(code, visionProvider)
+      .then((res) => {
+        if (cancelled || !res?.labels) return;
+        saveDynamicUiLabels(code, res.labels);
+        setDynamicUiMap((prev) => ({ ...prev, [code]: res.labels }));
+      })
+      .catch(() => {
+        // Fallback smoothly to built-in/English UI defaults when offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [language, visionProvider, dynamicUiMap]);
 
   // =========================
   // SAFE IMAGE PREVIEW URL
@@ -441,6 +468,11 @@ function App() {
 
       setAnalysisResult(result);
       setAnalysisStarted(true);
+      if (result?.ui_labels) {
+        const resCode = normalizeReportLangCode(result.language || language);
+        saveDynamicUiLabels(resCode, result.ui_labels);
+        setDynamicUiMap((prev) => ({ ...prev, [resCode]: result.ui_labels }));
+      }
       setSessionHistory((prev) => [
         {
           id: result.analysis_id || `${Date.now()}-${file.name}`,
@@ -478,6 +510,11 @@ function App() {
         visionProvider
       );
       setTranslatedResult(res);
+      if (res?.ui_labels) {
+        const trCode = normalizeReportLangCode(res.target_language_code || targetCode);
+        saveDynamicUiLabels(trCode, res.ui_labels);
+        setDynamicUiMap((prev) => ({ ...prev, [trCode]: res.ui_labels }));
+      }
     } catch (err) {
       setTranslateError(err.message || "Translation failed.");
     } finally {
@@ -547,12 +584,18 @@ function App() {
     });
   };
 
+  const howLabels = useMemo(() => {
+    const code = normalizeReportLangCode(language);
+    return getReportLabels(code, dynamicUiMap[code] || null);
+  }, [language, dynamicUiMap]);
+
   const uploadProps = {
     file,
     imagePreviewUrl,
     documentType,
     onSelectDocumentType: setDocumentType,
     language,
+    dynamicUiOverride: dynamicUiMap[normalizeReportLangCode(language)] || null,
     languageSearch,
     onLanguageSearchChange: setLanguageSearch,
     onClearLanguageSearch: clearLanguageSearch,
@@ -692,6 +735,7 @@ function App() {
                     <Tilt3DCard
                       ref={howItWorksRef}
                       className="clay-card how-it-works-card"
+                      dir={howLabels.isRtl ? "rtl" : "ltr"}
                       intensity={3}
                       lift={-3}
                     >
@@ -703,7 +747,7 @@ function App() {
                           >
                             <ClayBriefcase3D size={28} />
                           </motion.span>
-                          <h3>How It Works</h3>
+                          <h3>{howLabels.howItWorks.title}</h3>
                         </div>
                         <span
                           style={{
@@ -711,7 +755,7 @@ function App() {
                             color: "var(--text-muted)",
                           }}
                         >
-                          4-step safe pipeline
+                          {howLabels.howItWorks.subtitle}
                         </span>
                       </div>
 
@@ -738,45 +782,50 @@ function App() {
                           />
                         </motion.div>
 
-                        {HOW_IT_WORKS.map((step, idx) => (
-                          <motion.div
-                            key={step.step}
-                            className="how-step-item"
-                            initial={{ opacity: 0, y: 16 }}
-                            whileInView={{ opacity: 1, y: 0 }}
-                            viewport={{ once: true, amount: 0.25 }}
-                            transition={{ duration: 0.4, delay: idx * 0.1 }}
-                            whileHover={{ y: -5 }}
-                          >
+                        {HOW_IT_WORKS.map((step, idx) => {
+                          const localizedStep = howLabels.howItWorks.steps[idx] || step;
+                          return (
                             <motion.div
-                              className="how-step-icon-box"
-                              whileHover={{
-                                scale: 1.1,
-                                rotate: [0, -6, 6, 0],
-                              }}
-                              transition={{ duration: 0.35 }}
+                              key={step.step}
+                              className="how-step-item"
+                              initial={{ opacity: 0, y: 16 }}
+                              whileInView={{ opacity: 1, y: 0 }}
+                              viewport={{ once: true, amount: 0.25 }}
+                              transition={{ duration: 0.4, delay: idx * 0.1 }}
+                              whileHover={{ y: -5 }}
                             >
-                              {step.icon}
+                              <motion.div
+                                className="how-step-icon-box"
+                                whileHover={{
+                                  scale: 1.1,
+                                  rotate: [0, -6, 6, 0],
+                                }}
+                                transition={{ duration: 0.35 }}
+                              >
+                                {step.icon}
+                              </motion.div>
+                              <span className="how-step-num">
+                                STEP {step.step}
+                              </span>
+                              <h4>{localizedStep.title}</h4>
+                              <p>{localizedStep.desc}</p>
                             </motion.div>
-                            <span className="how-step-num">
-                              STEP {step.step}
-                            </span>
-                            <h4>{step.title}</h4>
-                            <p>{step.desc}</p>
-                          </motion.div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       <div
                         className="next-step-box"
                         style={{ marginTop: 18 }}
                       >
-                        <strong>Multilingual Ready:</strong> Currently set to{" "}
-                        <strong>
-                          {selectedLanguage?.name} (
-                          {selectedLanguage?.nativeName})
-                        </strong>{" "}
-                        for {documentType} explanations.
+                        {howLabels.howItWorks.formatMultilingualReady(
+                          `${selectedLanguage?.name} (${selectedLanguage?.nativeName})`,
+                          howLabels.documentTypes?.[
+                            documentType.toLowerCase().includes("prescription")
+                              ? "prescription"
+                              : "lab_report"
+                          ] || documentType
+                        )}
                       </div>
                     </Tilt3DCard>
                   </div>
