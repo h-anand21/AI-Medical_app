@@ -474,12 +474,14 @@ function UploadWorkspace({
       <AnimatePresence>
         {analysisStarted && analysisResult && (() => {
           const resultLang = normalizeReportLangCode(analysisResult?.language || language || "en");
-          const labels = getReportLabels(resultLang);
+          const uiOverride = analysisResult?.ui_labels || dynamicUiOverride;
+          const labels = getReportLabels(resultLang, uiOverride);
           const docTypeDisplay =
             labels.documentTypes?.[analysisResult.document_type] || analysisResult.document_type;
           return (
             <motion.div
               className="result-clay-card"
+              dir={labels.isRtl ? "rtl" : "ltr"}
               initial={{ opacity: 0, y: 18, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.97 }}

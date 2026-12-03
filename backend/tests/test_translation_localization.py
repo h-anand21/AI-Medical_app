@@ -175,3 +175,118 @@ def test_non_english_pipeline_translates_complaints_notes_and_disclaimer():
         assert "শুধুমাত্র তথ্যমূলক" in tr_body["translated_disclaimer"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_every_frontend_language_registered_and_dynamic_ui_route_caches():
+    import pathlib
+    import re
+    from app.schemas.localization import TranslatedUiLabels
+    from app.services.ui_localization import LANGUAGE_LABELS
+
+    lang_js = pathlib.Path(__file__).resolve().parents[2] / "ai-medical" / "src" / "languages.js"
+    frontend_codes = re.findall(r'code:\s*"([^"]+)"', lang_js.read_text(encoding="utf-8"))
+    assert len(frontend_codes) >= 50
+    missing = [code for code in frontend_codes if code not in LANGUAGE_LABELS]
+    assert missing == []
+
+    class TamilUiMockProvider(BaseVisionProvider):
+        provider_name = "gemini"
+        model_name = "mock-gemini-ta"
+
+        def is_configured(self) -> bool:
+            return True
+
+        async def analyze_image(self, image_bytes, mime_type, prompt, schema):
+            raise NotImplementedError
+
+        async def generate_structured_text(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+            if schema is TranslatedUiLabels:
+                return schema.model_validate(
+                    {
+                        "analysis_complete": "பகுப்பாய்வு முடிந்தது",
+                        "visit_overview_title": "மருந்து சீட்டு மற்றும் வருகை சுருக்கம்",
+                        "how_much_dose": "எவ்வளவு (அளவு)",
+                        "when_to_take": "எப்போது எடுக்க வேண்டும்",
+                        "how_many_days": "எத்தனை நாட்கள்",
+                        "full_report_and_chat": "முழு அறிக்கை & அரட்டை",
+                        "detected_type": "ஆவண வகை",
+                        "language_tile": "மொழி",
+                        "pages_tile": "பக்கங்கள்",
+                        "clarity_score": "தெளிவு மதிப்பெண்",
+                        "verified_disclaimer": "தகவல் உதவிக்கு மட்டுமே.",
+                    }
+                )
+            return schema.model_validate({"translated_summary": "ok"})
+
+    app.dependency_overrides[resolve_vision_provider] = lambda: TamilUiMockProvider()
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        user_id="test-ta-user",
+        email="ta@example.com",
+        is_guest=False,
+    )
+    try:
+        client = TestClient(app)
+        first = client.post("/api/translate/ui", json={"target_language": "ta"})
+        assert first.status_code == 200
+        body1 = first.json()
+        assert body1["target_language"] == "Tamil"
+        assert body1["target_language_code"] == "ta"
+        assert body1["cached"] is False
+        assert body1["labels"]["how_much_dose"] == "எவ்வளவு (அளவு)"
+        # Missing keys fall back smoothly to English instead of returning blank
+        assert body1["labels"]["patient_name"] == "Patient Name"
+
+        second = client.post("/api/translate/ui", json={"target_language": "Tamil"})
+        assert second.status_code == 200
+        assert second.json()["cached"] is True
+        assert second.json()["labels"]["how_much_dose"] == "எவ்வளவு (அளவு)"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_auto_provider_still_translates_via_llm_after_cloud_vision_ocr_fallback():
+    import asyncio
+    from app.services.translation_service import translate_analysis
+    from app.schemas.analysis import AnalysisResultResponse, QualityMetrics
+
+    class AutoAfterCloudOcrMock(BaseVisionProvider):
+        provider_name = "auto"
+        model_name = "google-cloud-vision-ocr"
+        last_used_provider = "cloud_vision"
+
+        def is_configured(self) -> bool:
+            return True
+
+        async def analyze_image(self, image_bytes, mime_type, prompt, schema):
+            raise NotImplementedError
+
+        async def generate_structured_text(self, prompt: str, schema: type[SchemaT]) -> SchemaT:
+            return schema.model_validate(
+                {
+                    "translated_summary": "Cloud Vision OCR से निकाला गया सारांश हिंदी में।",
+                    "test_explanations": [],
+                    "medicine_explanations": [],
+                    "diagram_descriptions": [],
+                }
+            )
+
+    sample = AnalysisResultResponse(
+        analysis_id="auto-ocr-1",
+        provider="cloud_vision",
+        model="google-cloud-vision-ocr",
+        document_type="prescription",
+        requested_document_type="Prescription",
+        language="hi",
+        page_count=1,
+        quality_summary=QualityMetrics(
+            blur_score=99.0,
+            brightness=140.0,
+            contrast=50.0,
+            resolution="800x600",
+            quality_score=0.95,
+        ),
+        summary="Prescription parsed by Cloud Vision OCR.",
+    )
+    res = asyncio.run(translate_analysis(sample, "hi", AutoAfterCloudOcrMock()))
+    assert res.target_language == "Hindi"
+    assert res.translated_summary.startswith("Cloud Vision OCR से")
