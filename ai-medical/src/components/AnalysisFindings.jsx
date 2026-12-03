@@ -383,13 +383,14 @@ export function StructuredFindingsView({
 
           {(compact ? medicines.slice(0, 3) : medicines).map((med, idx) => {
             const key = `med-${idx}`;
-            const formLabel = getMedicineFormLocalized(med.name || "", activeLang);
+            const formLabel = getMedicineFormLocalized(med.name || "", activeLang, uiOverride);
             const medInstructions =
               translatedResult?.translated_medicine_instructions?.[idx] ?? med.instructions;
             const timingFriendly = formatTimingLocalized(
               med.frequency,
               medInstructions,
-              activeLang
+              activeLang,
+              uiOverride
             );
             const medCategory =
               translatedResult?.translated_medicine_categories?.[idx] ?? med.category;
@@ -498,16 +499,22 @@ export function StructuredFindingsView({
             );
           })}
 
-          {compact && medicines.length > 3 && (
-            <div className="selected-lang-chip">
-              <CheckCircle2 size={14} />
-              <span>
-                {labels.showingFirstPart1(3, medicines.length)}
-                <strong>{labels.fullReportAndChat}</strong>
-                {labels.showingFirstPart2(medicines.length)}
-              </span>
-            </div>
-          )}
+          {compact && medicines.length > 3 && (() => {
+            const [beforeBtn, btnText, afterBtn] = labels.getShowingFirstParts(
+              3,
+              medicines.length
+            );
+            return (
+              <div className="selected-lang-chip">
+                <CheckCircle2 size={14} />
+                <span>
+                  {beforeBtn}
+                  {btnText && <strong>{btnText}</strong>}
+                  {afterBtn}
+                </span>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -615,6 +622,7 @@ export function DocumentChatPanel({
   analysis,
   languageCode = "en",
   visionProvider = "auto",
+  uiLabelsOverride = null,
 }) {
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState([]);
@@ -624,7 +632,7 @@ export function DocumentChatPanel({
   if (!analysis) return null;
 
   const activeChatLang = normalizeReportLangCode(languageCode || analysis.language || "en");
-  const labels = getReportLabels(activeChatLang);
+  const labels = getReportLabels(activeChatLang, uiLabelsOverride || analysis.ui_labels);
   const quickPrompts = labels.quickPrompts;
 
   const handleSend = async (promptText) => {
@@ -663,7 +671,7 @@ export function DocumentChatPanel({
   };
 
   return (
-    <div className="clay-card doc-chat-card">
+    <div className="clay-card doc-chat-card" dir={labels.isRtl ? "rtl" : "ltr"}>
       <div className="card-header-row" style={{ marginBottom: 6 }}>
         <div className="card-title-group">
           <MessageCircle size={20} color="var(--terracotta)" />

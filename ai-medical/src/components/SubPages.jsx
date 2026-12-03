@@ -366,6 +366,7 @@ export function DetailedReportView({
             effectiveTargetLang
           }
           visionProvider={visionProvider}
+          uiLabelsOverride={translatedResult?.ui_labels || analysisResult?.ui_labels}
         />
       )}
     </motion.div>
