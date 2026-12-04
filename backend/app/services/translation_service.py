@@ -1,6 +1,5 @@
 """Grounded explanation translation preserving exact medicine names, values, and units."""
 
-import asyncio
 import json
 
 from pydantic import BaseModel, Field
@@ -235,14 +234,7 @@ async def translate_analysis(
     )
 
     try:
-        if cached_ui is None:
-            result, (ui_labels, _, _) = await asyncio.gather(
-                provider.generate_structured_text(prompt, _TranslatedPayload),
-                get_or_translate_ui_labels(lang_code, provider, cloud_api_key=cloud_api_key),
-            )
-        else:
-            result = await provider.generate_structured_text(prompt, _TranslatedPayload)
-            ui_labels = cached_ui
+        result = await provider.generate_structured_text(prompt, _TranslatedPayload)
     except ProviderExecutionError:
         if provider.provider_name == "auto":
             ui_labels, _, _ = await get_or_translate_ui_labels(
@@ -263,6 +255,16 @@ async def translate_analysis(
                 ),
             )
         raise
+
+    if cached_ui is not None:
+        ui_labels = cached_ui
+    else:
+        try:
+            ui_labels, _, _ = await get_or_translate_ui_labels(
+                lang_code, provider, cloud_api_key=cloud_api_key
+            )
+        except Exception:
+            ui_labels = CANONICAL_EN_UI
 
     return TranslateResponse(
         target_language=lang_name,

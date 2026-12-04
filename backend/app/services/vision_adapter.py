@@ -66,10 +66,10 @@ class GeminiVisionProvider(BaseVisionProvider):
     provider_name = "gemini"
     _FALLBACK_MODELS = (
         "gemini-3.5-flash-lite",
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
         "gemini-3.1-flash-lite",
         "gemini-3.8-flash",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
         "gemini-2.0-flash",
     )
 
@@ -88,8 +88,8 @@ class GeminiVisionProvider(BaseVisionProvider):
         ordered = [self.model_name, *self._FALLBACK_MODELS]
         return list(dict.fromkeys(m for m in ordered if m))
 
-    def _build_client(self, api_key: str) -> genai.Client:
-        per_attempt_ms = int(min(self._timeout, 25.0) * 1000)
+    def _build_client(self, api_key: str, per_attempt_seconds: float = 25.0) -> genai.Client:
+        per_attempt_ms = int(min(self._timeout, per_attempt_seconds) * 1000)
         return genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(timeout=per_attempt_ms),
@@ -120,7 +120,7 @@ class GeminiVisionProvider(BaseVisionProvider):
         last_auth_error = False
 
         for key_idx, api_key in enumerate(self._api_keys):
-            client = self._build_client(api_key)
+            client = self._build_client(api_key, per_attempt_seconds=25.0)
             for model_id in self.candidate_models():
 
                 def _sync_call(active_model: str = model_id, active_client: genai.Client = client) -> str:
@@ -165,9 +165,9 @@ class GeminiVisionProvider(BaseVisionProvider):
                     raise ProviderExecutionError(
                         f"Gemini request failed (HTTP {status_code})."
                     ) from exc
-                except (asyncio.TimeoutError, TimeoutError) as exc:
+                except (asyncio.TimeoutError, TimeoutError, httpx.TimeoutException, httpx.TransportError) as exc:
                     last_exc = exc
-                    logger.warning("Gemini model %s timed out; trying fallback.", model_id)
+                    logger.warning("Gemini model %s timed out (%s); trying fallback.", model_id, type(exc).__name__)
                     continue
                 except ValidationError as exc:
                     last_exc = exc

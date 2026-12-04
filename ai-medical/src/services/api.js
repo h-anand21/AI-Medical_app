@@ -289,7 +289,7 @@ export function translateUiLabels(targetLanguage, visionProvider, authToken) {
       vision_provider: visionProvider || null,
     },
     authToken,
-    timeoutMs: 25000,
+    timeoutMs: 45000,
   });
 }
 
